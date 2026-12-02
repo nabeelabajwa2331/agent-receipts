@@ -29,18 +29,27 @@ export function parseTranscript(jsonl) {
 
   const texts = [];
   const commands = [];
+  const actions = [];
+  const strings = (arr) => arr.filter((s) => typeof s === 'string').join('\n');
   for (const e of entries.slice(start)) {
     if (e.type !== 'assistant' || !e.message) continue;
     const content = Array.isArray(e.message.content) ? e.message.content : [];
     for (const block of content) {
       if (block.type === 'text' && block.text) texts.push(block.text);
-      if (block.type === 'tool_use' && block.input && typeof block.input.command === 'string') {
-        commands.push(block.input.command);
-      }
+      if (block.type !== 'tool_use' || !block.input) continue;
+      const i = block.input;
+      if (typeof i.command === 'string') commands.push(i.command);
+      const edits = Array.isArray(i.edits) ? i.edits : [];
+      // What this tool call introduced vs. replaced (Bash, Write, Edit, MultiEdit, NotebookEdit).
+      actions.push({
+        tool: block.name,
+        added: strings([i.command, i.content, i.new_string, i.new_source, ...edits.map((x) => x.new_string)]),
+        removed: strings([i.old_string, ...edits.map((x) => x.old_string)]),
+      });
     }
   }
 
-  return { finalText: texts.join('\n'), commands };
+  return { finalText: texts.join('\n'), commands, actions };
 }
 
 export function readTranscript(path) {

@@ -1,0 +1,133 @@
+// Mistake memory: remembers corrections the user gave the agent and
+// detects when the agent repeats a corrected mistake.
+
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+
+const VERBS =
+  'use|using|call|calling|add|adding|import|importing|run|running|install|installing|write|writing|put|putting|create|creating|touch|touching|edit|editing|modify|modifying|delete|deleting';
+const NEGATION_RE = new RegExp(
+  `\\b(?:don'?t|do\\s+not|never|stop|quit|no\\s+more)\\s+(?:ever\\s+)?(?:${VERBS})\\b([^\\n]*)`,
+  'i'
+);
+const AVOID_RE = /\bavoid\s+(?:using\s+)?([^\n]*)/i;
+const USE_INSTEAD_RE = /\buse\s+(`[^`]+`|\S+)\s+instead\s+of\s+(`[^`]+`|\S+)/i;
+const INSTEAD_USE_RE = /\binstead\s+of\s+(`[^`]+`|\S+?),?\s+use\s+(`[^`]+`|\S+)/i;
+const STRONG_CORRECTION_RE =
+  /\b(?:i\s+told\s+you|i\s+already\s+(?:said|told)|you\s+keep|stop\s+doing|that'?s\s+(?:wrong|not\s+what)|not\s+what\s+i\s+asked)\b/i;
+const STOPWORDS = new Set(['the', 'a', 'an', 'it', 'this', 'that', 'them', 'any', 'anything', 'me', 'my', 'so', 'to']);
+
+function clean(term) {
+  return term.replace(/^[`'"(]+|[`'".,;:!?)]+$/g, '').trim();
+}
+
+// Pick the forbidden term from the text after "don't use ...": a `backticked`
+// term if there is one, otherwise the first meaningful word.
+function termFrom(rest) {
+  const tick = rest.match(/`([^`]+)`/);
+  if (tick) return tick[1].trim();
+  const words = rest.trim().split(/\s+/).map(clean).filter(Boolean);
+  const word = words.find((w) => !STOPWORDS.has(w.toLowerCase()));
+  return word && word.length >= 2 ? word : null;
+}
+
+export function extractRule(text) {
+  let m = text.match(USE_INSTEAD_RE);
+  if (m) return { prefer: clean(m[1]), forbid: clean(m[2]) };
+  m = text.match(INSTEAD_USE_RE);
+  if (m) return { forbid: clean(m[1]), prefer: clean(m[2]) };
+  m = text.match(NEGATION_RE) || text.match(AVOID_RE);
+  if (m) {
+    const forbid = termFrom(m[1]);
+    if (forbid) return { forbid };
+  }
+  return null;
+}
+
+export function isCorrection(prompt) {
+  return Boolean(extractRule(prompt)) || STRONG_CORRECTION_RE.test(prompt);
+}
+
+// ---- storage -------------------------------------------------------------
+
+export function memoryPath(cwd) {
+  return join(cwd, '.receipts', 'memory.json');
+}
+
+export function loadMemory(cwd) {
+  try {
+    const data = JSON.parse(readFileSync(memoryPath(cwd), 'utf8'));
+    return Array.isArray(data.corrections) ? data : { corrections: [] };
+  } catch {
+    return { corrections: [] };
+  }
+}
+
+export function saveMemory(cwd, memory) {
+  const path = memoryPath(cwd);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(memory, null, 2) + '\n');
+}
+
+export function addCorrection(cwd, text) {
+  const memory = loadMemory(cwd);
+  const trimmed = text.trim().slice(0, 300);
+  if (memory.corrections.some((c) => c.text === trimmed)) return null;
+  const id = memory.corrections.reduce((max, c) => Math.max(max, c.id), 0) + 1;
+  const correction = { id, text: trimmed, ...extractRule(trimmed), createdAt: new Date().toISOString(), repeats: 0 };
+  memory.corrections.push(correction);
+  saveMemory(cwd, memory);
+  return correction;
+}
+
+export function removeCorrection(cwd, id) {
+  const memory = loadMemory(cwd);
+  const before = memory.corrections.length;
+  memory.corrections = memory.corrections.filter((c) => c.id !== Number(id));
+  saveMemory(cwd, memory);
+  return memory.corrections.length < before;
+}
+
+// ---- using the memory ----------------------------------------------------
+
+export function memoryContext(memory, limit = 15) {
+  const recent = memory.corrections.slice(-limit);
+  if (recent.length === 0) return null;
+  return [
+    'agent-receipts: the user corrected you earlier in this project. Do not repeat these mistakes:',
+    ...recent.map((c) => `- "${c.text}"`),
+  ].join('\n');
+}
+
+function escapeRe(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function countTerm(text, term) {
+  if (!text) return 0;
+  const start = /^\w/.test(term) ? '\\b' : '';
+  const end = /\w$/.test(term) ? '\\b' : '';
+  return (text.match(new RegExp(start + escapeRe(term) + end, 'gi')) || []).length;
+}
+
+// A repeat = the agent's commands/edits this turn introduced a forbidden term.
+// Edits that only remove or keep existing occurrences don't count.
+export function findRepeats(memory, actions) {
+  const repeats = [];
+  for (const c of memory.corrections) {
+    if (!c.forbid) continue;
+    const hit = actions.find((a) => countTerm(a.added, c.forbid) > countTerm(a.removed, c.forbid));
+    if (hit) repeats.push({ correction: c, tool: hit.tool });
+  }
+  return repeats;
+}
+
+export function recordRepeats(cwd, repeats) {
+  if (repeats.length === 0 || !existsSync(memoryPath(cwd))) return;
+  const memory = loadMemory(cwd);
+  for (const r of repeats) {
+    const c = memory.corrections.find((x) => x.id === r.correction.id);
+    if (c) c.repeats = (c.repeats || 0) + 1;
+  }
+  saveMemory(cwd, memory);
+}

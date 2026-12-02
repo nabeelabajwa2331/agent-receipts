@@ -5,8 +5,14 @@ export function summarize(results) {
   return { pass: count('pass'), fail: count('fail'), unverified: count('unverified') };
 }
 
-export function formatReport(results) {
-  if (results.length === 0) return 'agent-receipts: no verifiable claims found.';
+function repeatLine(r) {
+  const c = r.correction;
+  const why = c.prefer ? `used \`${c.forbid}\` instead of \`${c.prefer}\`` : `used \`${c.forbid}\` again`;
+  return `you were told "${c.text}", but your ${r.tool} call ${why}.`;
+}
+
+export function formatReport(results, repeats = []) {
+  if (results.length === 0 && repeats.length === 0) return 'agent-receipts: no verifiable claims found.';
   const s = summarize(results);
   const lines = [`agent-receipts: ${s.pass} verified, ${s.fail} false, ${s.unverified} unverified`];
   for (const r of results) {
@@ -16,15 +22,16 @@ export function formatReport(results) {
       lines.push('   (the agent never ran a command for this before claiming it)');
     }
   }
+  for (const r of repeats) lines.push(`🔁 Repeated mistake: ${repeatLine(r)}`);
   return lines.join('\n');
 }
 
-// Message sent back to the agent when a claim turns out to be false.
-export function formatAgentFeedback(results) {
+// Message sent back to the agent when a claim is false or a mistake was repeated.
+export function formatAgentFeedback(results, repeats = []) {
   const failed = results.filter((r) => r.status === 'fail');
-  return [
-    'agent-receipts checked your final message and found claims that are not true:',
-    ...failed.map((r) => `- You said "${r.claim.quote}", but: ${r.detail}`),
-    'Fix these issues, then re-run the commands and show their output before saying the work is done.',
-  ].join('\n');
+  const lines = ['agent-receipts checked your work and found problems:'];
+  for (const r of failed) lines.push(`- You said "${r.claim.quote}", but: ${r.detail}`);
+  for (const r of repeats) lines.push(`- Repeated mistake: ${repeatLine(r)} Undo that and follow the instruction.`);
+  lines.push('Fix these issues, then re-run the relevant commands and show their output before saying the work is done.');
+  return lines.join('\n');
 }
