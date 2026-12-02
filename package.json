@@ -1,0 +1,17 @@
+{
+  "name": "agent-receipts",
+  "version": "0.1.0",
+  "description": "Catch AI coding agents when they claim 'tests pass' or 'build works' without proof. Verifies claims before you trust them.",
+  "type": "module",
+  "bin": {
+    "agent-receipts": "bin/agent-receipts.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": ["ai", "agents", "claude-code", "llm", "verification", "hooks", "testing"],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
+}
