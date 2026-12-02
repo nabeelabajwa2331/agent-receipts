@@ -1,15 +1,23 @@
 {
-  "name": "agent-receipts",
+  "name": "agentreceipts",
   "version": "0.1.0",
-  "description": "Catch AI coding agents when they claim 'tests pass' or 'build works' without proof. Verifies claims before you trust them.",
+  "description": "Catch AI coding agents when they claim 'tests pass' without proof, and stop them repeating mistakes you already corrected.",
   "type": "module",
   "bin": {
+    "agentreceipts": "bin/agent-receipts.js",
     "agent-receipts": "bin/agent-receipts.js"
   },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "test": "node --test"
   },
-  "keywords": ["ai", "agents", "claude-code", "llm", "verification", "hooks", "testing"],
+  "keywords": ["ai", "agents", "claude-code", "llm", "verification", "hooks", "testing", "coding-agent"],
+  "author": "Nabeela Iqbal",
   "license": "MIT",
   "engines": {
     "node": ">=18"

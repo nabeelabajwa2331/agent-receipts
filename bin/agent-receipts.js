@@ -108,7 +108,7 @@ function cmdHook() {
 function hookCommand() {
   const script = resolve(dirname(fileURLToPath(import.meta.url)), 'agent-receipts.js');
   // When run through `npx`, the script lives in a temporary cache, so point the hook at npx instead.
-  return /[\\/]_npx[\\/]/.test(script) ? 'npx -y agent-receipts hook' : `node "${script}" hook`;
+  return /[\\/]_npx[\\/]/.test(script) ? 'npx -y agentreceipts hook' : `node "${script}" hook`;
 }
 
 function cmdInit() {
@@ -122,7 +122,7 @@ function cmdInit() {
   for (const [event, timeout] of [['Stop', 600], ['UserPromptSubmit', 30]]) {
     settings.hooks[event] ??= [];
     const installed = settings.hooks[event].some((g) =>
-      (g.hooks || []).some((h) => h.command?.includes('agent-receipts'))
+      (g.hooks || []).some((h) => /agent-?receipts/.test(h.command || ''))
     );
     if (installed) continue;
     settings.hooks[event].push({ hooks: [{ type: 'command', command, timeout }] });
