@@ -18,7 +18,7 @@ agentreceipts: 0 verified, 1 false, 0 unverified
 
 Zero dependencies. Works with Node and Python projects.
 
-🌐 **Website:** https://nabeelabajwa2331.github.io/agentreceipts/
+🌐 **Website:** https://nabeelabajwa2331.github.io/agent-receipts/
 
 ## Install (Claude Code)
 
