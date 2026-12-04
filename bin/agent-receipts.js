@@ -23,14 +23,14 @@ const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url),
 const HELP = `agent-receipts - verify what your AI agent claims, and stop it repeating mistakes
 
 Usage:
-  agent-receipts init                      Install the hooks into ./.claude/settings.json
-  agent-receipts check "<agent message>"   Verify claims in a message (or pipe it via stdin)
-  agent-receipts check --transcript <file> Verify the last turn of a Claude Code transcript
-  agent-receipts remember "<correction>"   Save a correction, e.g. "use pnpm instead of npm"
-  agent-receipts memory                    List saved corrections
-  agent-receipts forget <id>               Delete a saved correction
-  agent-receipts trust [--yes]             Review and approve custom commands in .receipts.json
-  agent-receipts hook                     Run as a Claude Code hook (reads JSON on stdin)
+  recyinit                      Install the hooks into ./.claude/settings.json
+  recycheck "<agent message>"   Verify claims in a message (or pipe it via stdin)
+  recycheck --transcript <file> Verify the last turn of a Claude Code transcript
+  recyremember "<correction>"   Save a correction, e.g. "use pnpm instead of npm"
+  recymemory                    List saved corrections
+  recyforget <id>               Delete a saved correction
+  recytrust [--yes]             Review and approve custom commands in .receipts.json
+  recyhook                     Run as a Claude Code hook (reads JSON on stdin)
 `;
 
 function readStdin() {
@@ -116,7 +116,7 @@ function hookCommand() {
   const script = resolve(dirname(fileURLToPath(import.meta.url)), 'agent-receipts.js');
   // When run through `npx`, the script lives in a temporary cache, so point the hook at npx instead.
   // Pin the exact version: an unpinned `npx -y` would silently run whatever is newest on npm.
-  return /[\\/]_npx[\\/]/.test(script) ? `npx -y agentreceipts@${PKG.version} hook` : `node "${script}" hook`;
+  return /[\\/]_npx[\\/]/.test(script) ? `npx -y recy@${PKG.version} hook` : `node "${script}" hook`;
 }
 
 // Keep mistake memory personal by default; a committed memory file can be written by anyone with push access.
@@ -150,7 +150,7 @@ function cmdInit() {
     settings.hooks[event] ??= [];
     const ours = settings.hooks[event]
       .flatMap((g) => g.hooks || [])
-      .filter((h) => /agent-?receipts/.test(h.command || ''));
+      .filter((h) => /agent-?receipts|\brecy\b/.test(h.command || ''));
     if (ours.length === 0) {
       settings.hooks[event].push({ hooks: [{ type: 'command', command, timeout }] });
       changed.push(`${event} (added)`);
@@ -188,7 +188,7 @@ function cmdTrust(args) {
   console.log('.receipts.json asks to run these commands on your machine when the agent makes a matching claim:');
   for (const [kind, cmd] of Object.entries(commands)) console.log(`  ${kind}: ${cmd}`);
   if (!args.includes('--yes')) {
-    return console.log('\nIf you trust them, run: npx agentreceipts trust --yes');
+    return console.log('\nIf you trust them, run: npx recy trust --yes');
   }
   trust(cwd, commands);
   console.log('\nApproved. If .receipts.json changes, you will be asked to approve again.');
@@ -196,7 +196,7 @@ function cmdTrust(args) {
 
 function cmdRemember(args) {
   const text = args.join(' ').trim();
-  if (!text) return console.log('Usage: agent-receipts remember "use pnpm instead of npm"');
+  if (!text) return console.log('Usage: recy remember "use pnpm instead of npm"');
   const c = addCorrection(process.cwd(), text);
   if (!c) return console.log('Already remembered.');
   const rule = c.forbid ? ` (will flag: \`${c.forbid}\`)` : ' (reminder only; no term to check automatically)';

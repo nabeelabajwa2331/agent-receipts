@@ -121,7 +121,7 @@ export function verifyClaims(claims, { cwd, commandsRun = [], config = {}, now =
       return {
         claim,
         status: 'unverified',
-        detail: `.receipts.json sets a custom ${claim.kind} command you haven't approved. Run \`npx agentreceipts trust\` to review it.`,
+        detail: `.receipts.json sets a custom ${claim.kind} command you haven't approved. Run \`npx recy trust\` to review it.`,
         ranIt,
       };
     }
