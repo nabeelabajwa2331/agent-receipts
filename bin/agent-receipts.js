@@ -12,9 +12,13 @@ import {
   removeCorrection,
   loadMemory,
   memoryContext,
+  isMemoryShared,
   findRepeats,
   recordRepeats,
 } from '../src/memory.js';
+import { customCommands, isTrusted, trust } from '../src/trust.js';
+
+const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
 const HELP = `agent-receipts - verify what your AI agent claims, and stop it repeating mistakes
 
@@ -25,7 +29,8 @@ Usage:
   agent-receipts remember "<correction>"   Save a correction, e.g. "use pnpm instead of npm"
   agent-receipts memory                    List saved corrections
   agent-receipts forget <id>               Delete a saved correction
-  agent-receipts hook                      Run as a Claude Code hook (reads JSON on stdin)
+  agent-receipts trust [--yes]             Review and approve custom commands in .receipts.json
+  agent-receipts hook                     Run as a Claude Code hook (reads JSON on stdin)
 `;
 
 function readStdin() {
@@ -62,7 +67,9 @@ function cmdCheck(args) {
 function onPrompt(input, cwd) {
   const prompt = input.prompt || '';
   if (isCorrection(prompt)) addCorrection(cwd, prompt);
-  const context = memoryContext(loadMemory(cwd));
+  const memory = loadMemory(cwd);
+  if (memory.corrections.length === 0) return;
+  const context = memoryContext(memory, { shared: isMemoryShared(cwd) });
   if (context) {
     console.log(
       JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context } })
@@ -108,34 +115,83 @@ function cmdHook() {
 function hookCommand() {
   const script = resolve(dirname(fileURLToPath(import.meta.url)), 'agent-receipts.js');
   // When run through `npx`, the script lives in a temporary cache, so point the hook at npx instead.
-  return /[\\/]_npx[\\/]/.test(script) ? 'npx -y agentreceipts hook' : `node "${script}" hook`;
+  // Pin the exact version: an unpinned `npx -y` would silently run whatever is newest on npm.
+  return /[\\/]_npx[\\/]/.test(script) ? `npx -y agentreceipts@${PKG.version} hook` : `node "${script}" hook`;
+}
+
+// Keep mistake memory personal by default; a committed memory file can be written by anyone with push access.
+function ignoreMemoryFile(cwd) {
+  const path = join(cwd, '.gitignore');
+  const current = existsSync(path) ? readFileSync(path, 'utf8') : '';
+  if (/^\/?\.receipts\/?\s*$/m.test(current)) return false;
+  const sep = current && !current.endsWith('\n') ? '\n' : '';
+  writeFileSync(path, `${current}${sep}.receipts/\n`);
+  return true;
 }
 
 function cmdInit() {
-  const settingsPath = join(process.cwd(), '.claude', 'settings.json');
+  const cwd = process.cwd();
+  const settingsPath = join(cwd, '.claude', 'settings.json');
   mkdirSync(dirname(settingsPath), { recursive: true });
-  const settings = existsSync(settingsPath) ? JSON.parse(readFileSync(settingsPath, 'utf8')) : {};
+  let settings = {};
+  if (existsSync(settingsPath)) {
+    try {
+      settings = JSON.parse(readFileSync(settingsPath, 'utf8'));
+    } catch {
+      console.error(`Couldn't parse ${settingsPath}. Fix the JSON and run init again.`);
+      process.exit(1);
+    }
+  }
   const command = hookCommand();
   settings.hooks ??= {};
 
-  const added = [];
+  const changed = [];
   for (const [event, timeout] of [['Stop', 600], ['UserPromptSubmit', 30]]) {
     settings.hooks[event] ??= [];
-    const installed = settings.hooks[event].some((g) =>
-      (g.hooks || []).some((h) => /agent-?receipts/.test(h.command || ''))
-    );
-    if (installed) continue;
-    settings.hooks[event].push({ hooks: [{ type: 'command', command, timeout }] });
-    added.push(event);
+    const ours = settings.hooks[event]
+      .flatMap((g) => g.hooks || [])
+      .filter((h) => /agent-?receipts/.test(h.command || ''));
+    if (ours.length === 0) {
+      settings.hooks[event].push({ hooks: [{ type: 'command', command, timeout }] });
+      changed.push(`${event} (added)`);
+      continue;
+    }
+    // Upgrade older installs (e.g. an unpinned `npx -y agentreceipts hook`).
+    for (const h of ours) {
+      if (h.command !== command) {
+        h.command = command;
+        changed.push(`${event} (updated)`);
+      }
+    }
   }
 
-  if (added.length === 0) {
+  if (ignoreMemoryFile(cwd)) console.log('Added .receipts/ to .gitignore so your mistake memory stays personal.');
+  if (changed.length === 0) {
     console.log(`agent-receipts hooks are already installed in ${settingsPath}`);
     return;
   }
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
-  console.log(`Installed agent-receipts hooks (${added.join(', ')}) in ${settingsPath}`);
+  console.log(`agent-receipts hooks: ${changed.join(', ')} in ${settingsPath}`);
   console.log('Restart Claude Code in this project to activate them.');
+}
+
+function cmdTrust(args) {
+  const cwd = process.cwd();
+  const config = loadConfig(cwd);
+  if (!config.commands) return console.log('No custom commands in .receipts.json; nothing to approve.');
+  const commands = customCommands(config);
+  if (!commands) {
+    console.error('.receipts.json "commands" must be an object of non-empty strings, e.g. {"tests": "pnpm test"}.');
+    process.exit(1);
+  }
+  if (isTrusted(cwd, commands)) return console.log('These commands are already approved.');
+  console.log('.receipts.json asks to run these commands on your machine when the agent makes a matching claim:');
+  for (const [kind, cmd] of Object.entries(commands)) console.log(`  ${kind}: ${cmd}`);
+  if (!args.includes('--yes')) {
+    return console.log('\nIf you trust them, run: npx agentreceipts trust --yes');
+  }
+  trust(cwd, commands);
+  console.log('\nApproved. If .receipts.json changes, you will be asked to approve again.');
 }
 
 function cmdRemember(args) {
@@ -162,5 +218,13 @@ function cmdForget(args) {
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
-const commands = { check: cmdCheck, hook: cmdHook, init: cmdInit, remember: cmdRemember, memory: cmdMemory, forget: cmdForget };
+const commands = {
+  check: cmdCheck,
+  hook: cmdHook,
+  init: cmdInit,
+  remember: cmdRemember,
+  memory: cmdMemory,
+  forget: cmdForget,
+  trust: cmdTrust,
+};
 (commands[cmd] || (() => console.log(HELP)))(rest);

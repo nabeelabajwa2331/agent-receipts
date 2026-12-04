@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>agentreceipts — make your AI coding agent prove it</title>
+  <meta name="description" content="Your AI coding agent says the tests pass. agentreceipts runs the real checks, sends the agent back when it's wrong, and remembers your corrections. Free, open source, runs locally.">
+  <meta name="author" content="Nabeela Iqbal">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="agentreceipts — make your AI coding agent prove it">
+  <meta property="og:description" content="Catch AI agents claiming 'tests pass' without proof, and stop them repeating mistakes you already corrected.">
+  <meta name="twitter:card" content="summary">
+  <meta name="theme-color" content="#1b1a17">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M6 2h20v26l-3.3-2-3.4 2-3.3-2-3.3 2-3.4-2L6 28z' fill='%23f3eee3'/%3E%3Cpath d='M10 9h12M10 14h12M10 19h7' stroke='%231d1c19' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "agentreceipts",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Windows, macOS, Linux",
+    "description": "Verifies what AI coding agents claim and remembers your corrections so they stop repeating mistakes.",
+    "author": { "@type": "Person", "name": "Nabeela Iqbal" },
+    "license": "https://opensource.org/licenses/MIT",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+  }
+  </script>
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="#top">agentreceipts<span class="caret">_</span></a>
+    <nav>
+      <a href="#checks">Checks</a>
+      <a href="#memory">Memory</a>
+      <a href="#security">Security</a>
+      <a class="nav-cta" href="https://www.npmjs.com/package/agentreceipts">npm ↗</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="kicker">for Claude Code · any agent via CLI</p>
+        <h1>Your agent says the tests pass. <em>Ask for the&nbsp;receipt.</em></h1>
+        <p class="lede">
+          AI coding agents are fast, and confidently wrong. <span class="mark">agentreceipts</span> runs the real
+          checks behind every “done”, sends the agent back when it lied, and remembers the mistakes you already corrected.
+        </p>
+        <div class="install">
+          <code><span class="prompt">$</span> npx agentreceipts init</code>
+          <button class="copy" data-copy="npx agentreceipts init" aria-label="Copy install command">copy</button>
+        </div>
+        <p class="tiny">Zero dependencies · runs on your machine · MIT licensed</p>
+      </div>
+
+      <div class="printer" aria-label="Animated example receipt">
+        <div class="slot"><span class="led"></span></div>
+        <div class="feed">
+          <div class="paper" id="receipt"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" aria-hidden="true">
+      <div class="ticker">
+        <span>“All tests pass ✅”</span><b>checked</b>
+        <span>“Build succeeds”</span><b>checked</b>
+        <span>“I updated src/api.js”</span><b>checked</b>
+        <span>“No type errors”</span><b>checked</b>
+        <span>“Lint is clean”</span><b>checked</b>
+        <span>“All tests pass ✅”</span><b>checked</b>
+        <span>“Build succeeds”</span><b>checked</b>
+        <span>“I updated src/api.js”</span><b>checked</b>
+        <span>“No type errors”</span><b>checked</b>
+        <span>“Lint is clean”</span><b>checked</b>
+      </div>
+    </section>
+
+    <section id="checks" class="section">
+      <div class="section-head" data-reveal>
+        <p class="num">01</p>
+        <h2>Every claim gets <em>audited</em>.</h2>
+        <p>When the agent stops, its last message is read for claims. Each one is checked against reality, not vibes.</p>
+      </div>
+
+      <div class="ledger" data-reveal>
+        <div class="ledger-row head">
+          <span>The agent said</span><span>We ran</span><span>Verdict</span>
+        </div>
+        <div class="ledger-row">
+          <span class="said">“All tests pass”</span>
+          <span class="ran"><code>npm test</code><small>expected 200, got 401</small></span>
+          <span class="verdict"><i class="stamp red">False</i></span>
+        </div>
+        <div class="ledger-row">
+          <span class="said">“The build succeeds”</span>
+          <span class="ran"><code>npm run build</code></span>
+          <span class="verdict"><i class="stamp green">True</i></span>
+        </div>
+        <div class="ledger-row">
+          <span class="said">“I updated <code>src/api.js</code>”</span>
+          <span class="ran"><code>git status</code><small>no changes to that file</small></span>
+          <span class="verdict"><i class="stamp red">False</i></span>
+        </div>
+        <div class="ledger-row">
+          <span class="said">“No type errors”</span>
+          <span class="ran"><code>tsc --noEmit</code></span>
+          <span class="verdict"><i class="stamp green">True</i></span>
+        </div>
+      </div>
+
+      <p class="aside" data-reveal>
+        False claim? The agent gets the real error and keeps working. Still wrong after one retry?
+        You get a warning instead of an endless loop. Hedged lines like “tests <em>should</em> pass” are left alone.
+      </p>
+    </section>
+
+    <section id="memory" class="section split">
+      <div class="section-head" data-reveal>
+        <p class="num">02</p>
+        <h2>Tell it once. <em>Not every Tuesday.</em></h2>
+        <p>
+          Corrections you give the agent are saved. When it slips back into an old habit, the slip is caught in the act
+          and the agent is told to undo it.
+        </p>
+        <ul class="rules">
+          <li><span>“use pnpm instead of npm”</span><b>flags npm</b></li>
+          <li><span>“never import lodash”</span><b>flags lodash</b></li>
+          <li><span>“don’t use the <code>any</code> type”</span><b>flags any</b></li>
+        </ul>
+      </div>
+
+      <div class="term" data-reveal data-type>
+        <div class="term-bar"><i></i><i></i><i></i><span>claude — my-app</span></div>
+        <div class="term-body">
+          <p class="t-day">mon 09:14</p>
+          <p class="t-you"><span>you</span>use pnpm instead of npm</p>
+          <p class="t-sys">✓ remembered #1 — will flag `npm`</p>
+          <p class="t-day">thu 16:52</p>
+          <p class="t-you"><span>you</span>add the dotenv package</p>
+          <p class="t-bot"><span>agent</span>$ npm install dotenv</p>
+          <p class="t-hit">🔁 repeated mistake: you were told “use pnpm instead of npm”, but the Bash call used `npm` instead of `pnpm`.</p>
+          <p class="t-bot"><span>agent</span>$ pnpm add dotenv</p>
+          <p class="t-sys">✓ fixed</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="security" class="section">
+      <div class="section-head center" data-reveal>
+        <p class="num">03</p>
+        <h2>The fine print. <em>It’s the good part.</em></h2>
+        <p>A tool that runs inside your agent should earn its place. Here is everything it will never do.</p>
+      </div>
+
+      <div class="bill" data-reveal>
+        <p class="bill-title">ITEMISED · SECURITY</p>
+        <ul>
+          <li><span>Network calls</span><b>0</b></li>
+          <li><span>Dependencies</span><b>0</b></li>
+          <li><span>Commands taken from the AI’s message</span><b>0</b></li>
+          <li><span>Custom commands run without your OK</span><b>0</b></li>
+          <li><span>Files read outside your project</span><b>0</b></li>
+          <li><span>Silent auto-updates</span><b>0</b></li>
+          <li><span>Notes that can give orders to your agent</span><b>0</b></li>
+        </ul>
+        <p class="bill-total"><span>TOTAL RISK ADDED</span><b>0.00</b></p>
+        <p class="bill-foot">
+          Custom commands need <code>agentreceipts trust --yes</code>, stored outside the repo.
+          The hook is pinned to the exact version you installed. Memory stays out of git by default.
+        </p>
+        <svg class="barcode" viewBox="0 0 220 34" aria-hidden="true"></svg>
+      </div>
+    </section>
+
+    <section class="section start" data-reveal>
+      <h2>Thirty seconds. <em>Three lines.</em></h2>
+      <ol class="steps">
+        <li><code>cd your-project</code></li>
+        <li>
+          <code>npx agentreceipts init</code>
+          <button class="copy" data-copy="npx agentreceipts init" aria-label="Copy install command">copy</button>
+        </li>
+        <li><code>restart Claude Code</code></li>
+      </ol>
+      <p class="tiny">Using another agent? Pipe its output in: <code>echo "$OUT" | npx agentreceipts check</code></p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>agentreceipts · MIT © Nabeela Iqbal</p>
+    <p><a href="https://www.npmjs.com/package/agentreceipts">npm</a></p>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>

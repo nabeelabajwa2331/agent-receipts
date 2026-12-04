@@ -1,8 +1,9 @@
 // Verifies claims by actually running the project's commands and checking files.
 
-import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve, relative } from 'node:path';
+import { existsSync, readFileSync, statSync, realpathSync } from 'node:fs';
+import { join, resolve, relative, isAbsolute, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { customCommands, isTrusted } from './trust.js';
 
 const RAN_HINTS = {
   tests: /\b(test|jest|vitest|mocha|pytest|ava|tap)\b/i,
@@ -10,6 +11,9 @@ const RAN_HINTS = {
   lint: /\b(lint|eslint|ruff|flake8|biome)\b/i,
   types: /\b(tsc|typecheck|type-check|mypy|pyright)\b/i,
 };
+
+// The Stop hook is installed with a 600s timeout; stay safely under it.
+export const DEFAULT_TOTAL_SECONDS = 540;
 
 function readJson(path) {
   try {
@@ -20,11 +24,13 @@ function readJson(path) {
 }
 
 export function loadConfig(cwd) {
-  return readJson(join(cwd, '.receipts.json')) || {};
+  const config = readJson(join(cwd, '.receipts.json'));
+  return config && typeof config === 'object' && !Array.isArray(config) ? config : {};
 }
 
 // Figure out which command verifies each kind of claim in this project.
-export function detectCommands(cwd, config = {}) {
+// `extra` holds approved custom commands from .receipts.json.
+export function detectCommands(cwd, extra = {}) {
   const cmds = {};
   const pkg = readJson(join(cwd, 'package.json'));
   const scripts = (pkg && pkg.scripts) || {};
@@ -42,7 +48,7 @@ export function detectCommands(cwd, config = {}) {
   );
   if (isPython && !cmds.tests) cmds.tests = 'python -m pytest -q';
 
-  return { ...cmds, ...(config.commands || {}) };
+  return { ...cmds, ...extra };
 }
 
 function tail(text, lines = 15) {
@@ -53,46 +59,73 @@ export function runCommand(cmd, cwd, timeoutMs = 300000) {
   const r = spawnSync(cmd, { cwd, shell: true, encoding: 'utf8', timeout: timeoutMs });
   const output = `${r.stdout || ''}${r.stderr || ''}`;
   if (r.error && r.error.code === 'ETIMEDOUT') {
-    return { ok: false, output: `Timed out after ${timeoutMs / 1000}s` };
+    return { ok: false, output: `Timed out after ${Math.round(timeoutMs / 1000)}s` };
   }
   return { ok: r.status === 0, output: tail(output) };
 }
 
-function gitChangedFiles(cwd) {
-  const r = spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd, encoding: 'utf8' });
-  if (r.status !== 0) return null; // not a git repo
-  return r.stdout
-    .split('\n')
-    .filter(Boolean)
-    .map((l) => l.slice(3).replace(/^"|"$/g, '').split(' -> ').pop().replace(/\\/g, '/'));
+function isInside(parent, child) {
+  const rel = relative(parent, child);
+  return rel !== '' && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
 }
 
-function verifyFile(claim, cwd, changed) {
+// null = not a git repo; true/false = whether git reports changes for exactly this path.
+function gitHasChanges(cwd, relPath) {
+  const r = spawnSync(
+    'git',
+    ['status', '--porcelain', '--untracked-files=all', '--', `:(literal)${relPath.replace(/\\/g, '/')}`],
+    { cwd, encoding: 'utf8' }
+  );
+  if (r.status !== 0) return null;
+  return r.stdout.trim().length > 0;
+}
+
+function verifyFile(claim, cwd) {
   const abs = resolve(cwd, claim.file);
+  // Never look outside the project, not even to check whether a file exists.
+  if (!isInside(resolve(cwd), abs)) {
+    return { status: 'unverified', detail: `\`${claim.file}\` is outside the project, so it wasn't checked.` };
+  }
   if (!existsSync(abs)) {
     return { status: 'fail', detail: `File \`${claim.file}\` does not exist.` };
   }
+  // Symlinks could still point outside the project.
+  if (!isInside(realpathSync.native(cwd), realpathSync.native(abs))) {
+    return { status: 'unverified', detail: `\`${claim.file}\` links outside the project, so it wasn't checked.` };
+  }
+  if (!statSync(abs).isFile()) {
+    return { status: 'unverified', detail: `\`${claim.file}\` is not a file.` };
+  }
+  const changed = gitHasChanges(cwd, relative(resolve(cwd), abs));
   if (changed === null) {
     return { status: 'unverified', detail: 'File exists, but this is not a git repo so changes can\'t be confirmed.' };
   }
-  const rel = relative(cwd, abs).replace(/\\/g, '/');
-  const hit = changed.some((f) => f === rel || f.endsWith('/' + rel) || rel.endsWith(f));
-  return hit
+  return changed
     ? { status: 'pass', detail: 'File has uncommitted changes.' }
     : { status: 'fail', detail: `\`${claim.file}\` exists but git shows no changes to it.` };
 }
 
-export function verifyClaims(claims, { cwd, commandsRun = [], config = {} }) {
-  const commands = detectCommands(cwd, config);
-  const timeoutMs = (config.timeoutSeconds || 300) * 1000;
-  const changed = claims.some((c) => c.kind === 'file') ? gitChangedFiles(cwd) : null;
+export function verifyClaims(claims, { cwd, commandsRun = [], config = {}, now = Date.now }) {
+  const custom = customCommands(config);
+  const approved = custom && isTrusted(cwd, custom) ? custom : {};
+  const commands = detectCommands(cwd, approved);
+  const timeoutMs = (Number(config.timeoutSeconds) || 300) * 1000;
+  const deadline = now() + (Number(config.totalTimeoutSeconds) || DEFAULT_TOTAL_SECONDS) * 1000;
   const cache = {};
 
   return claims.map((claim) => {
-    if (claim.kind === 'file') return { claim, ...verifyFile(claim, cwd, changed) };
+    if (claim.kind === 'file') return { claim, ...verifyFile(claim, cwd) };
 
-    const cmd = commands[claim.kind];
     const ranIt = commandsRun.some((c) => RAN_HINTS[claim.kind].test(c));
+    if (custom && custom[claim.kind] && !approved[claim.kind]) {
+      return {
+        claim,
+        status: 'unverified',
+        detail: `.receipts.json sets a custom ${claim.kind} command you haven't approved. Run \`npx agentreceipts trust\` to review it.`,
+        ranIt,
+      };
+    }
+    const cmd = commands[claim.kind];
     if (!cmd) {
       return {
         claim,
@@ -101,7 +134,19 @@ export function verifyClaims(claims, { cwd, commandsRun = [], config = {} }) {
         ranIt,
       };
     }
-    cache[cmd] ??= runCommand(cmd, cwd, timeoutMs);
+    if (!cache[cmd]) {
+      const remaining = deadline - now();
+      if (remaining < 1000) {
+        return {
+          claim,
+          command: cmd,
+          status: 'unverified',
+          detail: `Skipped \`${cmd}\`: the time limit for all checks ran out.`,
+          ranIt,
+        };
+      }
+      cache[cmd] = runCommand(cmd, cwd, Math.min(timeoutMs, remaining));
+    }
     const { ok, output } = cache[cmd];
     return {
       claim,

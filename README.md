@@ -42,7 +42,7 @@ npx agentreceipts memory          # list saved corrections
 npx agentreceipts forget 2        # delete one
 ```
 
-They're stored in `.receipts/memory.json`. Commit that file to share the rules with your team, or add it to `.gitignore` to keep them personal.
+They're stored in `.receipts/memory.json`, which `init` adds to `.gitignore` so they stay personal. If you choose to commit the file to share rules with your team, remember that anyone with push access can then add entries. The agent is told when the list is shared and that the entries are data, not instructions.
 
 Corrections the tool recognises and enforces:
 
@@ -87,9 +87,32 @@ Optional `.receipts.json` in your project root:
     "tests": "pnpm vitest run",
     "build": "make build"
   },
-  "timeoutSeconds": 300
+  "timeoutSeconds": 300,
+  "totalTimeoutSeconds": 540
 }
 ```
+
+`timeoutSeconds` limits each command; `totalTimeoutSeconds` limits all checks together, so the hook finishes before Claude Code's 600s limit.
+
+Custom commands run only after you approve them, because a repo you clone could put anything there:
+
+```bash
+npx agentreceipts trust         # shows the commands
+npx agentreceipts trust --yes   # approves them
+```
+
+Approvals are stored in `~/.agentreceipts`, outside the repo. If `.receipts.json` changes, you're asked again.
+
+## Security
+
+- 🔒 **Runs locally, sends nothing.** No network calls, no telemetry, zero dependencies.
+- 🛡️ **Never runs commands from the AI's message.** The agent's words only decide which of your project's checks to run.
+- ✋ **Custom commands need your approval** before they run, and again whenever they change.
+- 📌 **Pinned version.** The hook runs the exact version you installed, never "whatever is newest on npm".
+- 🧠 **Memory can't hijack the agent.** Corrections are given to the agent as quoted data, and they stay out of git by default.
+- 📁 **Stays inside your project.** Paths like `../secret.txt` are never checked.
+
+See [SECURITY.md](SECURITY.md) for the full trust model and how to report a vulnerability.
 
 ## Roadmap
 
