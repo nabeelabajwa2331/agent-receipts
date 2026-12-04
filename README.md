@@ -18,6 +18,8 @@ agentreceipts: 0 verified, 1 false, 0 unverified
 
 Zero dependencies. Works with Node and Python projects.
 
+🌐 **Website:** https://nabeelabajwa2331.github.io/agentreceipts/
+
 ## Install (Claude Code)
 
 In your project folder:
@@ -123,4 +125,4 @@ See [SECURITY.md](SECURITY.md) for the full trust model and how to report a vuln
 
 ## License
 
-MIT © Nabeela Iqbal
+MIT © [Nabeela Iqbal](https://github.com/nabeelabajwa2331). You're free to use, change and share agentreceipts. Copies must keep the copyright notice.
