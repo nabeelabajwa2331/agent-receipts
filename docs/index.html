@@ -14,11 +14,11 @@
   <meta property="og:title" content="agentreceipts — make your AI coding agent prove it">
   <meta property="og:description" content="Catch AI agents claiming 'tests pass' without proof, and stop them repeating mistakes you already corrected.">
   <meta name="twitter:card" content="summary">
-  <meta name="theme-color" content="#1b1a17">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M6 2h20v26l-3.3-2-3.4 2-3.3-2-3.3 2-3.4-2L6 28z' fill='%23f3eee3'/%3E%3Cpath d='M10 9h12M10 14h12M10 19h7' stroke='%231d1c19' stroke-width='2'/%3E%3C/svg%3E">
+  <meta name="theme-color" content="#fff6e9">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='6' y='10' width='52' height='44' rx='14' fill='%23b9f54a' stroke='%23111' stroke-width='4'/%3E%3Crect x='14' y='19' width='36' height='22' rx='7' fill='%23111'/%3E%3Ccircle cx='25' cy='30' r='4.5' fill='%23fff'/%3E%3Ccircle cx='39' cy='30' r='4.5' fill='%23fff'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
   <script type="application/ld+json">
   {
@@ -37,169 +37,155 @@
   </script>
 </head>
 <body>
+  <svg width="0" height="0" class="defs" aria-hidden="true">
+    <defs>
+      <symbol id="recy" viewBox="0 0 200 210">
+        <line x1="100" y1="44" x2="100" y2="20" class="ln"/>
+        <circle cx="100" cy="15" r="9" class="bulb"/>
+        <rect x="28" y="44" width="144" height="112" rx="32" class="shell"/>
+        <rect x="46" y="64" width="108" height="64" rx="18" class="visor"/>
+        <g class="eyes">
+          <g class="eye"><circle cx="78" cy="96" r="13" class="white"/><circle cx="78" cy="96" r="6" class="pupil"/></g>
+          <g class="eye"><circle cx="122" cy="96" r="13" class="white"/><circle cx="122" cy="96" r="6" class="pupil"/></g>
+        </g>
+        <g class="happy"><path d="M66 100q12-16 24 0M110 100q12-16 24 0" class="arc"/></g>
+        <g class="angry"><path d="M62 78l26 8M138 78l-26 8" class="arc"/></g>
+        <rect x="52" y="72" width="96" height="5" rx="2" class="scan"/>
+        <circle cx="50" cy="140" r="8" class="blush"/>
+        <circle cx="150" cy="140" r="8" class="blush"/>
+        <rect x="78" y="136" width="44" height="8" rx="4" class="slot"/>
+        <rect x="58" y="160" width="84" height="44" rx="16" class="shell"/>
+        <path d="M86 182l10 10 18-20" class="tick"/>
+      </symbol>
+      <symbol id="agent" viewBox="0 0 200 210">
+        <path d="M70 34l-14-20M130 34l14-20" class="ln"/>
+        <circle cx="54" cy="12" r="7" class="dot"/>
+        <circle cx="146" cy="12" r="7" class="dot"/>
+        <ellipse cx="100" cy="98" rx="78" ry="70" class="shell"/>
+        <rect x="44" y="64" width="112" height="60" rx="26" class="visor"/>
+        <g class="face-ok"><circle cx="80" cy="92" r="7" class="white"/><circle cx="120" cy="92" r="7" class="white"/><path d="M84 108q16 12 32 0" class="arc"/></g>
+        <g class="face-busted"><path d="M72 86l14 10M86 86l-14 10M114 86l14 10M128 86l-14 10" class="arc"/><path d="M84 114q16-10 32 0" class="arc"/></g>
+        <path d="M162 70q8 14 0 22q-8-8 0-22z" class="sweat"/>
+        <rect x="64" y="166" width="72" height="38" rx="14" class="shell"/>
+      </symbol>
+    </defs>
+  </svg>
+
   <header class="nav">
-    <a class="brand" href="#top">agentreceipts<span class="caret">_</span></a>
+    <a class="brand" href="#top"><svg class="brand-bot" viewBox="0 0 200 210" aria-hidden="true"><use href="#recy"/></svg>agentreceipts</a>
     <nav>
-      <a href="#checks">Checks</a>
+      <a href="#how">How</a>
       <a href="#memory">Memory</a>
       <a href="#security">Security</a>
-      <a href="https://github.com/nabeelabajwa2331/agent-receipts">GitHub</a>
-      <a class="nav-cta" href="https://www.npmjs.com/package/agentreceipts">npm ↗</a>
+      <a class="btn small" href="https://github.com/nabeelabajwa2331/agent-receipts">GitHub ★</a>
     </nav>
   </header>
 
   <main id="top">
     <section class="hero">
       <div class="hero-copy">
-        <p class="kicker">for Claude Code · any agent via CLI</p>
-        <h1>Your agent says the tests pass. <em>Ask for the&nbsp;receipt.</em></h1>
+        <p class="pill">🤖 for Claude Code · any agent via CLI</p>
+        <h1>Your agent says <span class="hl hl-sky">“done”</span>. <span class="hl hl-lime">Recy</span> checks.</h1>
         <p class="lede">
-          AI coding agents are fast, and confidently wrong. <span class="mark">agentreceipts</span> runs the real
-          checks behind every “done”, sends the agent back when it lied, and remembers the mistakes you already corrected.
+          AI coding agents say “all tests pass ✅” without running a single test.
+          agentreceipts is the validator that runs the real checks, sends the agent back when it’s wrong,
+          and remembers the mistakes you already corrected.
         </p>
         <div class="install">
-          <code><span class="prompt">$</span> npx agentreceipts init</code>
-          <button class="copy" data-copy="npx agentreceipts init" aria-label="Copy install command">copy</button>
+          <code>npx agentreceipts init</code>
+          <button class="btn copy" data-copy="npx agentreceipts init">Copy</button>
         </div>
-        <p class="tiny">Zero dependencies · runs on your machine · MIT licensed</p>
+        <p class="fine">🆓 free · 🔒 runs on your machine · 📦 zero dependencies</p>
       </div>
 
-      <div class="printer" aria-label="Animated example receipt">
-        <div class="slot"><span class="led"></span></div>
-        <div class="feed">
-          <div class="paper" id="receipt"></div>
+      <div class="stage" id="stage" data-state="idle">
+        <div class="bubble" id="bubble"><span id="claim">Hi! I finished the task.</span></div>
+        <div class="bots">
+          <figure class="bot agent-bot"><svg viewBox="0 0 200 210" aria-label="The agent"><use href="#agent"/></svg><figcaption>the agent</figcaption></figure>
+          <div class="wire"><span class="packet">🧾</span></div>
+          <figure class="bot recy-bot"><svg viewBox="0 0 200 210" aria-label="Recy the validator"><use href="#recy"/></svg><figcaption>Recy, the validator</figcaption></figure>
         </div>
-      </div>
-    </section>
-
-    <section class="band" aria-hidden="true">
-      <div class="ticker">
-        <span>“All tests pass ✅”</span><b>checked</b>
-        <span>“Build succeeds”</span><b>checked</b>
-        <span>“I updated src/api.js”</span><b>checked</b>
-        <span>“No type errors”</span><b>checked</b>
-        <span>“Lint is clean”</span><b>checked</b>
-        <span>“All tests pass ✅”</span><b>checked</b>
-        <span>“Build succeeds”</span><b>checked</b>
-        <span>“I updated src/api.js”</span><b>checked</b>
-        <span>“No type errors”</span><b>checked</b>
-        <span>“Lint is clean”</span><b>checked</b>
+        <div class="verdict" id="verdict"><b id="verdict-emoji">✅</b><span id="verdict-text">Verified</span></div>
+        <div class="console" id="console"><span class="muted">$ waiting for a claim…</span></div>
+        <div class="chips" role="group" aria-label="Pick a claim to test">
+          <p>👆 Make the agent claim something:</p>
+          <button class="chip" data-claim="0">“All tests pass”</button>
+          <button class="chip" data-claim="1">“Build succeeds”</button>
+          <button class="chip" data-claim="2">“I updated api.js”</button>
+          <button class="chip" data-claim="3">“No type errors”</button>
+          <button class="chip" data-claim="4">“npm install dotenv”</button>
+        </div>
       </div>
     </section>
 
-    <section id="checks" class="section">
-      <div class="section-head" data-reveal>
-        <p class="num">01</p>
-        <h2>Every claim gets <em>audited</em>.</h2>
-        <p>When the agent stops, its last message is read for claims. Each one is checked against reality, not vibes.</p>
+    <div class="ticker" aria-hidden="true">
+      <div class="ticker-track">
+        <span>🧾 receipts or it didn’t happen</span><span>🤖 agents welcome</span><span>❌ caught lying</span><span>✅ actually verified</span><span>🔁 no repeat mistakes</span><span>🔒 zero network calls</span>
+        <span>🧾 receipts or it didn’t happen</span><span>🤖 agents welcome</span><span>❌ caught lying</span><span>✅ actually verified</span><span>🔁 no repeat mistakes</span><span>🔒 zero network calls</span>
       </div>
+    </div>
 
-      <div class="ledger" data-reveal>
-        <div class="ledger-row head">
-          <span>The agent said</span><span>We ran</span><span>Verdict</span>
-        </div>
-        <div class="ledger-row">
-          <span class="said">“All tests pass”</span>
-          <span class="ran"><code>npm test</code><small>expected 200, got 401</small></span>
-          <span class="verdict"><i class="stamp red">False</i></span>
-        </div>
-        <div class="ledger-row">
-          <span class="said">“The build succeeds”</span>
-          <span class="ran"><code>npm run build</code></span>
-          <span class="verdict"><i class="stamp green">True</i></span>
-        </div>
-        <div class="ledger-row">
-          <span class="said">“I updated <code>src/api.js</code>”</span>
-          <span class="ran"><code>git status</code><small>no changes to that file</small></span>
-          <span class="verdict"><i class="stamp red">False</i></span>
-        </div>
-        <div class="ledger-row">
-          <span class="said">“No type errors”</span>
-          <span class="ran"><code>tsc --noEmit</code></span>
-          <span class="verdict"><i class="stamp green">True</i></span>
-        </div>
+    <section id="how" class="section">
+      <h2>Three steps. <span class="hl hl-sun">Zero trust</span> required.</h2>
+      <div class="cards">
+        <article class="card c-sky">
+          <span class="sticker">🗣️</span>
+          <h3>The agent claims</h3>
+          <p>When it finishes, Recy reads the last message for claims like “tests pass”, “build works” or “I edited <code>api.js</code>”.</p>
+        </article>
+        <article class="card c-lime">
+          <span class="sticker">🔍</span>
+          <h3>Recy runs the real check</h3>
+          <p><code>npm test</code>, <code>pytest</code>, build, lint, <code>tsc</code>, or git for files. Facts, not vibes.</p>
+        </article>
+        <article class="card c-coral">
+          <span class="sticker">🧾</span>
+          <h3>Receipt or redo</h3>
+          <p>False claim? The agent gets the real error and keeps working. Still wrong after one retry? You get a warning, not a loop.</p>
+        </article>
       </div>
-
-      <p class="aside" data-reveal>
-        False claim? The agent gets the real error and keeps working. Still wrong after one retry?
-        You get a warning instead of an endless loop. Hedged lines like “tests <em>should</em> pass” are left alone.
-      </p>
     </section>
 
     <section id="memory" class="section split">
-      <div class="section-head" data-reveal>
-        <p class="num">02</p>
-        <h2>Tell it once. <em>Not every Tuesday.</em></h2>
-        <p>
-          Corrections you give the agent are saved. When it slips back into an old habit, the slip is caught in the act
-          and the agent is told to undo it.
-        </p>
+      <div>
+        <h2>Tell it once. <span class="hl hl-coral">Not every day.</span></h2>
+        <p class="lede">Your corrections are saved. When the agent slips back into an old habit, Recy catches it in the act.</p>
         <ul class="rules">
-          <li><span>“use pnpm instead of npm”</span><b>flags npm</b></li>
-          <li><span>“never import lodash”</span><b>flags lodash</b></li>
-          <li><span>“don’t use the <code>any</code> type”</span><b>flags any</b></li>
+          <li><span>“use pnpm instead of npm”</span><b>🚫 npm</b></li>
+          <li><span>“never import lodash”</span><b>🚫 lodash</b></li>
+          <li><span>“don’t use the <code>any</code> type”</span><b>🚫 any</b></li>
         </ul>
       </div>
-
-      <div class="term" data-reveal data-type>
-        <div class="term-bar"><i></i><i></i><i></i><span>claude — my-app</span></div>
-        <div class="term-body">
-          <p class="t-day">mon 09:14</p>
-          <p class="t-you"><span>you</span>use pnpm instead of npm</p>
-          <p class="t-sys">✓ remembered #1 — will flag `npm`</p>
-          <p class="t-day">thu 16:52</p>
-          <p class="t-you"><span>you</span>add the dotenv package</p>
-          <p class="t-bot"><span>agent</span>$ npm install dotenv</p>
-          <p class="t-hit">🔁 repeated mistake: you were told “use pnpm instead of npm”, but the Bash call used `npm` instead of `pnpm`.</p>
-          <p class="t-bot"><span>agent</span>$ pnpm add dotenv</p>
-          <p class="t-sys">✓ fixed</p>
-        </div>
-      </div>
+      <div class="chat" id="chat" aria-live="off"></div>
     </section>
 
     <section id="security" class="section">
-      <div class="section-head center" data-reveal>
-        <p class="num">03</p>
-        <h2>The fine print. <em>It’s the good part.</em></h2>
-        <p>A tool that runs inside your agent should earn its place. Here is everything it will never do.</p>
-      </div>
-
-      <div class="bill" data-reveal>
-        <p class="bill-title">ITEMISED · SECURITY</p>
-        <ul>
-          <li><span>Network calls</span><b>0</b></li>
-          <li><span>Dependencies</span><b>0</b></li>
-          <li><span>Commands taken from the AI’s message</span><b>0</b></li>
-          <li><span>Custom commands run without your OK</span><b>0</b></li>
-          <li><span>Files read outside your project</span><b>0</b></li>
-          <li><span>Silent auto-updates</span><b>0</b></li>
-          <li><span>Notes that can give orders to your agent</span><b>0</b></li>
-        </ul>
-        <p class="bill-total"><span>TOTAL RISK ADDED</span><b>0.00</b></p>
-        <p class="bill-foot">
-          Custom commands need <code>agentreceipts trust --yes</code>, stored outside the repo.
-          The hook is pinned to the exact version you installed. Memory stays out of git by default.
-        </p>
-        <svg class="barcode" viewBox="0 0 220 34" aria-hidden="true"></svg>
+      <h2>What Recy will <span class="hl hl-lime">never</span> do.</h2>
+      <p class="lede center">It runs inside your agent, so it has to earn that trust. Hover a tile 👀</p>
+      <div class="vault">
+        <div class="tile"><b>0</b><span>network calls</span><em>📡 Nothing leaves your machine. No telemetry.</em></div>
+        <div class="tile"><b>0</b><span>dependencies</span><em>📦 Nothing extra to trust or audit.</em></div>
+        <div class="tile"><b>0</b><span>commands from the AI’s text</span><em>🛡️ The agent’s words only pick which of your checks to run.</em></div>
+        <div class="tile"><b>0</b><span>custom commands without your OK</span><em>✋ <code>trust --yes</code> first, stored outside the repo.</em></div>
+        <div class="tile"><b>0</b><span>files read outside your project</span><em>📁 <code>../secret.txt</code> is refused, symlinks too.</em></div>
+        <div class="tile"><b>0</b><span>silent auto-updates</span><em>📌 Pinned to the exact version you installed.</em></div>
       </div>
     </section>
 
-    <section class="section start" data-reveal>
-      <h2>Thirty seconds. <em>Three lines.</em></h2>
+    <section class="section cta">
+      <svg class="cta-bot" viewBox="0 0 200 210" aria-hidden="true"><use href="#recy"/></svg>
+      <h2>Hire Recy in 30 seconds.</h2>
       <ol class="steps">
-        <li><code>cd your-project</code></li>
-        <li>
-          <code>npx agentreceipts init</code>
-          <button class="copy" data-copy="npx agentreceipts init" aria-label="Copy install command">copy</button>
-        </li>
-        <li><code>restart Claude Code</code></li>
+        <li><span>1</span><code>cd your-project</code></li>
+        <li><span>2</span><code>npx agentreceipts init</code><button class="btn copy small" data-copy="npx agentreceipts init">Copy</button></li>
+        <li><span>3</span><code>restart Claude Code</code></li>
       </ol>
-      <p class="tiny">Using another agent? Pipe its output in: <code>echo "$OUT" | npx agentreceipts check</code></p>
+      <p class="fine">Other agents: <code>echo "$OUTPUT" | npx agentreceipts check</code></p>
     </section>
   </main>
 
   <footer class="foot">
-    <p>agentreceipts · MIT © <a href="https://github.com/nabeelabajwa2331">Nabeela Iqbal</a></p>
+    <p>🧾 agentreceipts · MIT © <a href="https://github.com/nabeelabajwa2331">Nabeela Iqbal</a></p>
     <p>
       <a href="https://github.com/nabeelabajwa2331/agent-receipts">GitHub</a> ·
       <a href="https://www.npmjs.com/package/agentreceipts">npm</a> ·
