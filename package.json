@@ -19,7 +19,6 @@
   },
   "keywords": ["ai", "agents", "claude-code", "llm", "verification", "hooks", "testing", "coding-agent"],
   "author": "Nabeela Iqbal (https://github.com/nabeelabajwa2331)",
-  "homepage": "https://nabeelabajwa2331.github.io/agent-receipts/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nabeelabajwa2331/agent-receipts.git"
