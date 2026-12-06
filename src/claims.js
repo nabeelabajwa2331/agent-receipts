@@ -126,11 +126,12 @@ export function extractClaims(input) {
     for (const re of [FILE_DIRECT, FILE_IN]) {
       for (const m of s.matchAll(re)) {
         addFile(m[1], m[0]);
-        // follow "a.ts and b.ts" lists
+        // follow "a.ts and b.ts" lists; quote each as "<verb> b.ts", not the fragment "and b.ts"
+        const verb = m[0].trim().split(/\s+/)[0];
         let rest = s.slice(m.index + m[0].length);
         let more;
         while ((more = FILE_MORE.exec(rest))) {
-          addFile(more[1], more[0]);
+          addFile(more[1], `${verb} ${more[1]}`);
           rest = rest.slice(more[0].length);
         }
       }

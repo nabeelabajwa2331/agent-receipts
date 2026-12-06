@@ -59,3 +59,8 @@ test('understands tool output formats, lists and "in <file>"', () => {
   assert.deepEqual(got('I edited `src/a.ts` and `src/b.ts`.'), ['src/a.ts', 'src/b.ts']);
   assert.deepEqual(got('Fixed the login bug in auth.js.'), ['auth.js']);
 });
+
+test('files in a list are quoted with their verb', () => {
+  const quotes = extractClaims('I updated src/api.js and src/auth.js.').map((c) => c.quote);
+  assert.deepEqual(quotes, ['updated src/api.js', 'updated src/auth.js']);
+});

@@ -20,7 +20,7 @@ import { customCommands, isTrusted, trust } from '../src/trust.js';
 
 const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
-const HELP = `agent-receipts - verify what your AI agent claims, and stop it repeating mistakes
+const HELP = `Recy (agentreceipts) - verify what your AI agent claims, and stop it repeating mistakes
 
 Usage:
   npx @agentreceipts/recy init                      Install the hooks into ./.claude/settings.json
@@ -107,7 +107,7 @@ function cmdHook() {
     if (input.hook_event_name === 'UserPromptSubmit') onPrompt(input, cwd);
     else onStop(input, cwd);
   } catch (err) {
-    console.error(`agent-receipts: ${err.message}`); // report, but never block the agent on our own bug
+    console.error(`Recy: ${err.message}`); // report, but never block the agent on our own bug
   }
   process.exit(0);
 }
@@ -167,11 +167,11 @@ function cmdInit() {
 
   if (ignoreMemoryFile(cwd)) console.log('Added .receipts/ to .gitignore so your mistake memory stays personal.');
   if (changed.length === 0) {
-    console.log(`agent-receipts hooks are already installed in ${settingsPath}`);
+    console.log(`Recy hooks are already installed in ${settingsPath}`);
     return;
   }
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
-  console.log(`agent-receipts hooks: ${changed.join(', ')} in ${settingsPath}`);
+  console.log(`Recy hooks: ${changed.join(', ')} in ${settingsPath}`);
   console.log('Restart Claude Code in this project to activate them.');
 }
 

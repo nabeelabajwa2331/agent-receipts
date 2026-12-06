@@ -12,9 +12,9 @@ function repeatLine(r) {
 }
 
 export function formatReport(results, repeats = []) {
-  if (results.length === 0 && repeats.length === 0) return 'agent-receipts: no verifiable claims found.';
+  if (results.length === 0 && repeats.length === 0) return '🧾 Recy: no verifiable claims found.';
   const s = summarize(results);
-  const lines = [`agent-receipts: ${s.pass} verified, ${s.fail} false, ${s.unverified} unverified`];
+  const lines = [`🧾 Recy: ${s.pass} verified, ${s.fail} false, ${s.unverified} unverified`];
   for (const r of results) {
     lines.push(`${ICON[r.status]} "${r.claim.quote}"`);
     lines.push('   ' + r.detail.split('\n').join('\n   '));
@@ -29,7 +29,7 @@ export function formatReport(results, repeats = []) {
 // Message sent back to the agent when a claim is false or a mistake was repeated.
 export function formatAgentFeedback(results, repeats = []) {
   const failed = results.filter((r) => r.status === 'fail');
-  const lines = ['agent-receipts checked your work and found problems:'];
+  const lines = ['🧾 Recy (agentreceipts) checked your work and found problems:'];
   for (const r of failed) lines.push(`- You said "${r.claim.quote}", but: ${r.detail}`);
   for (const r of repeats) lines.push(`- Repeated mistake: ${repeatLine(r)} Undo that and follow the instruction.`);
   lines.push('Fix these issues, then re-run the relevant commands and show their output before saying the work is done.');
