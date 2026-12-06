@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'; upgrade-insecure-requests">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="google-site-verification" content="uOmGX4ZID7oaZIGe6FGbAy6iteaW4JnEmCizDx0cbzk">
   <title>agentreceipts — make your AI coding agent prove it</title>
@@ -15,12 +15,13 @@
   <meta property="og:title" content="agentreceipts — make your AI coding agent prove it">
   <meta property="og:description" content="Catch AI agents claiming 'tests pass' without proof, and stop them repeating mistakes you already corrected.">
   <meta name="twitter:card" content="summary">
-  <meta name="theme-color" content="#fff6e9">
+  <meta name="theme-color" content="#05060a">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='6' y='10' width='52' height='44' rx='14' fill='%23b9f54a' stroke='%23111' stroke-width='4'/%3E%3Crect x='14' y='19' width='36' height='22' rx='7' fill='%23111'/%3E%3Ccircle cx='25' cy='30' r='4.5' fill='%23fff'/%3E%3Ccircle cx='39' cy='30' r='4.5' fill='%23fff'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <link rel="modulepreload" href="vendor/three.module.min.js">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -38,42 +39,11 @@
   </script>
 </head>
 <body>
-  <svg width="0" height="0" class="defs" aria-hidden="true">
-    <defs>
-      <symbol id="recy" viewBox="0 0 200 210">
-        <line x1="100" y1="44" x2="100" y2="20" class="ln"/>
-        <circle cx="100" cy="15" r="9" class="bulb"/>
-        <rect x="28" y="44" width="144" height="112" rx="32" class="shell"/>
-        <rect x="46" y="64" width="108" height="64" rx="18" class="visor"/>
-        <g class="eyes">
-          <g class="eye"><circle cx="78" cy="96" r="13" class="white"/><circle cx="78" cy="96" r="6" class="pupil"/></g>
-          <g class="eye"><circle cx="122" cy="96" r="13" class="white"/><circle cx="122" cy="96" r="6" class="pupil"/></g>
-        </g>
-        <g class="happy"><path d="M66 100q12-16 24 0M110 100q12-16 24 0" class="arc"/></g>
-        <g class="angry"><path d="M62 78l26 8M138 78l-26 8" class="arc"/></g>
-        <rect x="52" y="72" width="96" height="5" rx="2" class="scan"/>
-        <circle cx="50" cy="140" r="8" class="blush"/>
-        <circle cx="150" cy="140" r="8" class="blush"/>
-        <rect x="78" y="136" width="44" height="8" rx="4" class="slot"/>
-        <rect x="58" y="160" width="84" height="44" rx="16" class="shell"/>
-        <path d="M86 182l10 10 18-20" class="tick"/>
-      </symbol>
-      <symbol id="agent" viewBox="0 0 200 210">
-        <path d="M70 34l-14-20M130 34l14-20" class="ln"/>
-        <circle cx="54" cy="12" r="7" class="dot"/>
-        <circle cx="146" cy="12" r="7" class="dot"/>
-        <ellipse cx="100" cy="98" rx="78" ry="70" class="shell"/>
-        <rect x="44" y="64" width="112" height="60" rx="26" class="visor"/>
-        <g class="face-ok"><circle cx="80" cy="92" r="7" class="white"/><circle cx="120" cy="92" r="7" class="white"/><path d="M84 108q16 12 32 0" class="arc"/></g>
-        <g class="face-busted"><path d="M72 86l14 10M86 86l-14 10M114 86l14 10M128 86l-14 10" class="arc"/><path d="M84 114q16-10 32 0" class="arc"/></g>
-        <path d="M162 70q8 14 0 22q-8-8 0-22z" class="sweat"/>
-        <rect x="64" y="166" width="72" height="38" rx="14" class="shell"/>
-      </symbol>
-    </defs>
-  </svg>
+  <canvas id="world" aria-hidden="true"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
 
   <header class="nav">
-    <a class="brand" href="#top"><svg class="brand-bot" viewBox="0 0 200 210" aria-hidden="true"><use href="#recy"/></svg>agentreceipts</a>
+    <a class="brand" href="#top"><span class="brand-dot" aria-hidden="true"></span>agentreceipts</a>
     <nav>
       <a href="#how">How</a>
       <a href="#memory">Memory</a>
@@ -82,73 +52,40 @@
     </nav>
   </header>
 
-  <main id="top">
-    <section class="hero">
-      <div class="hero-copy">
-        <p class="pill">🤖 for Claude Code · any agent via CLI</p>
-        <h1>Your agent says <span class="hl hl-sky">“done”</span>. <span class="hl hl-lime">Recy</span> checks.</h1>
+  <main>
+    <section id="top" class="chapter left" data-chapter>
+      <div class="panel hero">
+        <p class="kicker">🔦 Chapter 1 · The night patrol</p>
+        <h1>Your agent says <span class="hl hl-sky">“done”</span>. Recy brings a <span class="hl hl-sun">torch</span>.</h1>
         <p class="lede">
           AI coding agents say “all tests pass ✅” without running a single test.
-          agentreceipts is the validator that runs the real checks, sends the agent back when it’s wrong,
-          and remembers the mistakes you already corrected.
+          Recy roams the dark, shines a light on every claim, runs the real checks
+          and sends the agent back when it’s fake.
         </p>
         <div class="install">
           <code>npx @nabeela_iqbal/recy init</code>
           <button class="btn copy" data-copy="npx @nabeela_iqbal/recy init">Copy</button>
         </div>
-        <p class="fine">🆓 free · 🔒 runs on your machine · 📦 zero dependencies</p>
-      </div>
-
-      <div class="stage" id="stage" data-state="idle">
-        <div class="bubble" id="bubble"><span id="claim">Hi! I finished the task.</span></div>
-        <div class="bots">
-          <figure class="bot agent-bot"><svg viewBox="0 0 200 210" aria-label="The agent"><use href="#agent"/></svg><figcaption>the agent</figcaption></figure>
-          <div class="wire"><span class="packet">🧾</span></div>
-          <figure class="bot recy-bot"><svg viewBox="0 0 200 210" aria-label="Recy the validator"><use href="#recy"/></svg><figcaption>Recy, the validator</figcaption></figure>
-        </div>
-        <div class="verdict" id="verdict"><b id="verdict-emoji">✅</b><span id="verdict-text">Verified</span></div>
-        <div class="console" id="console"><span class="muted">$ waiting for a claim…</span></div>
-        <div class="chips" role="group" aria-label="Pick a claim to test">
-          <p>👆 Make the agent claim something:</p>
-          <button class="chip" data-claim="0">“All tests pass”</button>
-          <button class="chip" data-claim="1">“Build succeeds”</button>
-          <button class="chip" data-claim="2">“I updated api.js”</button>
-          <button class="chip" data-claim="3">“No type errors”</button>
-          <button class="chip" data-claim="4">“npm install dotenv”</button>
-        </div>
+        <p class="legend"><span class="tag bad">❌ fake</span><span class="tag ok">✅ verified</span> 🆓 free · 🔒 runs on your machine · 📦 zero dependencies</p>
+        <p class="scroll-cue">Scroll. Recy has a plane to catch ✈️</p>
       </div>
     </section>
 
-    <div class="ticker" aria-hidden="true">
-      <div class="ticker-track">
-        <span>🧾 receipts or it didn’t happen</span><span>🤖 agents welcome</span><span>❌ caught lying</span><span>✅ actually verified</span><span>🔁 no repeat mistakes</span><span>🔒 zero network calls</span>
-        <span>🧾 receipts or it didn’t happen</span><span>🤖 agents welcome</span><span>❌ caught lying</span><span>✅ actually verified</span><span>🔁 no repeat mistakes</span><span>🔒 zero network calls</span>
-      </div>
-    </div>
-
-    <section id="how" class="section">
-      <h2>Three steps. <span class="hl hl-sun">Zero trust</span> required.</h2>
-      <div class="cards">
-        <article class="card c-sky">
-          <span class="sticker">🗣️</span>
-          <h3>The agent claims</h3>
-          <p>When it finishes, Recy reads the last message for claims like “tests pass”, “build works” or “I edited <code>api.js</code>”.</p>
-        </article>
-        <article class="card c-lime">
-          <span class="sticker">🔍</span>
-          <h3>Recy runs the real check</h3>
-          <p><code>npm test</code>, <code>pytest</code>, build, lint, <code>tsc</code>, or git for files. Facts, not vibes.</p>
-        </article>
-        <article class="card c-coral">
-          <span class="sticker">🧾</span>
-          <h3>Receipt or redo</h3>
-          <p>False claim? The agent gets the real error and keeps working. Still wrong after one retry? You get a warning, not a loop.</p>
-        </article>
+    <section id="how" class="chapter right" data-chapter>
+      <div class="panel">
+        <p class="kicker">✈️ Chapter 2 · How it works</p>
+        <h2>Three steps. <span class="hl hl-sun">Zero trust</span> required.</h2>
+        <ol class="flow">
+          <li><span class="num">1</span><div><h3>🗣️ The agent claims</h3><p>When it finishes, Recy reads the last message for claims like “tests pass”, “build works” or “I edited <code>api.js</code>”.</p></div></li>
+          <li><span class="num">2</span><div><h3>🔍 Recy runs the real check</h3><p><code>npm test</code>, <code>pytest</code>, build, lint, <code>tsc</code>, or git for files. Facts, not vibes.</p></div></li>
+          <li><span class="num">3</span><div><h3>🧾 Receipt or redo</h3><p>False claim? The agent gets the real error and keeps working. Still wrong after one retry? You get a warning, not a loop.</p></div></li>
+        </ol>
       </div>
     </section>
 
-    <section id="memory" class="section split">
-      <div>
+    <section id="memory" class="chapter left" data-chapter>
+      <div class="panel">
+        <p class="kicker">🧠 Chapter 3 · Mistake memory</p>
         <h2>Tell it once. <span class="hl hl-coral">Not every day.</span></h2>
         <p class="lede">Your corrections are saved. When the agent slips back into an old habit, Recy catches it in the act.</p>
         <ul class="rules">
@@ -156,32 +93,37 @@
           <li><span>“never import lodash”</span><b>🚫 lodash</b></li>
           <li><span>“don’t use the <code>any</code> type”</span><b>🚫 any</b></li>
         </ul>
-      </div>
-      <div class="chat" id="chat" aria-live="off"></div>
-    </section>
-
-    <section id="security" class="section">
-      <h2>What Recy will <span class="hl hl-lime">never</span> do.</h2>
-      <p class="lede center">It runs inside your agent, so it has to earn that trust. Hover a tile 👀</p>
-      <div class="vault">
-        <div class="tile"><b>0</b><span>network calls</span><em>📡 Nothing leaves your machine. No telemetry.</em></div>
-        <div class="tile"><b>0</b><span>dependencies</span><em>📦 Nothing extra to trust or audit.</em></div>
-        <div class="tile"><b>0</b><span>commands from the AI’s text</span><em>🛡️ The agent’s words only pick which of your checks to run.</em></div>
-        <div class="tile"><b>0</b><span>custom commands without your OK</span><em>✋ <code>trust --yes</code> first, stored outside the repo.</em></div>
-        <div class="tile"><b>0</b><span>files read outside your project</span><em>📁 <code>../secret.txt</code> is refused, symlinks too.</em></div>
-        <div class="tile"><b>0</b><span>silent auto-updates</span><em>📌 Pinned to the exact version you installed.</em></div>
+        <div class="chat" id="chat" aria-live="off"></div>
       </div>
     </section>
 
-    <section class="section cta">
-      <svg class="cta-bot" viewBox="0 0 200 210" aria-hidden="true"><use href="#recy"/></svg>
-      <h2>Hire Recy in 30 seconds.</h2>
-      <ol class="steps">
-        <li><span>1</span><code>cd your-project</code></li>
-        <li><span>2</span><code>npx @nabeela_iqbal/recy init</code><button class="btn copy small" data-copy="npx @nabeela_iqbal/recy init">Copy</button></li>
-        <li><span>3</span><code>restart Claude Code</code></li>
-      </ol>
-      <p class="fine">Other agents: <code>echo "$OUTPUT" | npx @nabeela_iqbal/recy check</code></p>
+    <section id="security" class="chapter right" data-chapter>
+      <div class="panel">
+        <p class="kicker">🛡️ Chapter 4 · Security</p>
+        <h2>What Recy will <span class="hl hl-lime">never</span> do.</h2>
+        <p class="lede">It runs inside your agent, so it has to earn that trust. Hover a tile 👀</p>
+        <div class="vault">
+          <div class="tile"><b>0</b><span>network calls</span><em>📡 Nothing leaves your machine. No telemetry.</em></div>
+          <div class="tile"><b>0</b><span>dependencies</span><em>📦 Nothing extra to trust or audit.</em></div>
+          <div class="tile"><b>0</b><span>commands from the AI’s text</span><em>🛡️ The agent’s words only pick which of your checks to run.</em></div>
+          <div class="tile"><b>0</b><span>custom commands without your OK</span><em>✋ <code>trust --yes</code> first, stored outside the repo.</em></div>
+          <div class="tile"><b>0</b><span>files read outside your project</span><em>📁 <code>../secret.txt</code> is refused, symlinks too.</em></div>
+          <div class="tile"><b>0</b><span>silent auto-updates</span><em>📌 Pinned to the exact version you installed.</em></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="start" class="chapter center" data-chapter>
+      <div class="panel cta">
+        <p class="kicker">🛬 Chapter 5 · Landed</p>
+        <h2>Hire Recy in 30 seconds.</h2>
+        <ol class="steps">
+          <li><span>1</span><code>cd your-project</code></li>
+          <li><span>2</span><code>npx @nabeela_iqbal/recy init</code><button class="btn copy small" data-copy="npx @nabeela_iqbal/recy init">Copy</button></li>
+          <li><span>3</span><code>restart Claude Code</code></li>
+        </ol>
+        <p class="fine">Other agents: <code>echo "$OUTPUT" | npx @nabeela_iqbal/recy check</code></p>
+      </div>
     </section>
   </main>
 
@@ -194,6 +136,6 @@
     </p>
   </footer>
 
-  <script src="script.js"></script>
+  <script type="module" src="script.js"></script>
 </body>
 </html>
