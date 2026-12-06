@@ -19,14 +19,14 @@ agentreceipts: 0 verified, 1 false, 0 unverified
 Zero dependencies. Works with Node and Python projects.
 
 🌐 **Website:** https://nabeelabajwa2331.github.io/agent-receipts/
-📦 **npm:** [`recy`](https://www.npmjs.com/package/recy), named after Recy, the validator inside agentreceipts.
+📦 **npm:** [`@nabeela_iqbal/recy`](https://www.npmjs.com/package/@nabeela_iqbal/recy), named after Recy, the validator inside agentreceipts.
 
 ## Install (Claude Code)
 
 In your project folder:
 
 ```bash
-npx recy init
+npx @nabeela_iqbal/recy init
 ```
 
 Then restart Claude Code. This adds two hooks to `.claude/settings.json`:
@@ -39,10 +39,10 @@ Then restart Claude Code. This adds two hooks to `.claude/settings.json`:
 Corrections are saved automatically from your prompts, or you can add them yourself:
 
 ```bash
-npx recy remember "use pnpm instead of npm"
-npx recy remember "never import lodash"
-npx recy memory          # list saved corrections
-npx recy forget 2        # delete one
+npx @nabeela_iqbal/recy remember "use pnpm instead of npm"
+npx @nabeela_iqbal/recy remember "never import lodash"
+npx @nabeela_iqbal/recy memory          # list saved corrections
+npx @nabeela_iqbal/recy forget 2        # delete one
 ```
 
 They're stored in `.receipts/memory.json`, which `init` adds to `.gitignore` so they stay personal. If you choose to commit the file to share rules with your team, remember that anyone with push access can then add entries. The agent is told when the list is shared and that the entries are data, not instructions.
@@ -61,9 +61,9 @@ Other corrections, like "I told you to keep the API stable", are saved and remin
 ## Use with any agent (CLI)
 
 ```bash
-npx recy check "Done! All tests pass and I updated src/api.js"
-echo "$AGENT_OUTPUT" | npx recy check
-npx recy check --transcript ~/.claude/projects/.../session.jsonl
+npx @nabeela_iqbal/recy check "Done! All tests pass and I updated src/api.js"
+echo "$AGENT_OUTPUT" | npx @nabeela_iqbal/recy check
+npx @nabeela_iqbal/recy check --transcript ~/.claude/projects/.../session.jsonl
 ```
 
 The exit code is `1` when a claim is false, so you can use it in CI or scripts.
@@ -100,8 +100,8 @@ Optional `.receipts.json` in your project root:
 Custom commands run only after you approve them, because a repo you clone could put anything there:
 
 ```bash
-npx recy trust         # shows the commands
-npx recy trust --yes   # approves them
+npx @nabeela_iqbal/recy trust         # shows the commands
+npx @nabeela_iqbal/recy trust --yes   # approves them
 ```
 
 Approvals are stored in `~/.agentreceipts`, outside the repo. If `.receipts.json` changes, you're asked again.
