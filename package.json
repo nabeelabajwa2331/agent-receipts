@@ -1,5 +1,5 @@
 {
-  "name": "@nabeela_iqbal/recy",
+  "name": "@agentreceipts/recy",
   "version": "0.1.0",
   "description": "Catch AI coding agents when they claim 'tests pass' without proof, and stop them repeating mistakes you already corrected.",
   "type": "module",
@@ -18,7 +18,7 @@
     "test": "node --test"
   },
   "keywords": ["ai", "agents", "claude-code", "llm", "verification", "hooks", "testing", "coding-agent"],
-  "author": "Nabeela Iqbal (https://github.com/nabeelabajwa2331)",
+  "author": "agentreceipts contributors",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nabeelabajwa2331/agent-receipts.git"

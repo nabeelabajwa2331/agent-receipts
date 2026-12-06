@@ -116,7 +116,7 @@ function hookCommand() {
   const script = resolve(dirname(fileURLToPath(import.meta.url)), 'agent-receipts.js');
   // When run through `npx`, the script lives in a temporary cache, so point the hook at npx instead.
   // Pin the exact version: an unpinned `npx -y` would silently run whatever is newest on npm.
-  return /[\\/]_npx[\\/]/.test(script) ? `npx -y @nabeela_iqbal/recy@${PKG.version} hook` : `node "${script}" hook`;
+  return /[\\/]_npx[\\/]/.test(script) ? `npx -y @agentreceipts/recy@${PKG.version} hook` : `node "${script}" hook`;
 }
 
 // Keep mistake memory personal by default; a committed memory file can be written by anyone with push access.
@@ -188,7 +188,7 @@ function cmdTrust(args) {
   console.log('.receipts.json asks to run these commands on your machine when the agent makes a matching claim:');
   for (const [kind, cmd] of Object.entries(commands)) console.log(`  ${kind}: ${cmd}`);
   if (!args.includes('--yes')) {
-    return console.log('\nIf you trust them, run: npx @nabeela_iqbal/recy trust --yes');
+    return console.log('\nIf you trust them, run: npx @agentreceipts/recy trust --yes');
   }
   trust(cwd, commands);
   console.log('\nApproved. If .receipts.json changes, you will be asked to approve again.');
@@ -196,7 +196,7 @@ function cmdTrust(args) {
 
 function cmdRemember(args) {
   const text = args.join(' ').trim();
-  if (!text) return console.log('Usage: npx @nabeela_iqbal/recy remember "use pnpm instead of npm"');
+  if (!text) return console.log('Usage: npx @agentreceipts/recy remember "use pnpm instead of npm"');
   const c = addCorrection(process.cwd(), text);
   if (!c) return console.log('Already remembered.');
   const rule = c.forbid ? ` (will flag: \`${c.forbid}\`)` : ' (reminder only; no term to check automatically)';

@@ -43,4 +43,4 @@ Install instructions and the website are coming soon.
 
 ## License
 
-MIT © [Nabeela Iqbal](https://github.com/nabeelabajwa2331)
+MIT © agentreceipts contributors
