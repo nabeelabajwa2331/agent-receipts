@@ -51,8 +51,17 @@ export function detectCommands(cwd, extra = {}) {
   return { ...cmds, ...extra };
 }
 
-function tail(text, lines = 15) {
-  return text.trim().split('\n').slice(-lines).join('\n');
+const STACK_FRAME = /^\s+at\s/;
+const ERROR_LINE = /error|fail|expected|assert|✗|✕|×|traceback|panic|exception/i;
+
+// Keep the part of a failed command's output that explains the failure. A plain tail is often
+// nothing but stack frames (e.g. Node's `at Module.load ...`), which tells the agent nothing.
+export function excerpt(text, max = 15) {
+  const all = text.trim().split(/\r?\n/);
+  if (all.length <= max) return all.join('\n');
+  const lines = all.filter((l) => !STACK_FRAME.test(l));
+  const errors = lines.filter((l) => ERROR_LINE.test(l)).slice(0, max - 5);
+  return [...new Set([...errors, ...lines.slice(-5)])].join('\n');
 }
 
 export function runCommand(cmd, cwd, timeoutMs = 300000) {
@@ -61,7 +70,7 @@ export function runCommand(cmd, cwd, timeoutMs = 300000) {
   if (r.error && r.error.code === 'ETIMEDOUT') {
     return { ok: false, output: `Timed out after ${Math.round(timeoutMs / 1000)}s` };
   }
-  return { ok: r.status === 0, output: tail(output) };
+  return { ok: r.status === 0, output: excerpt(output) };
 }
 
 function isInside(parent, child) {

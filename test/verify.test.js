@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { extractClaims } from '../src/claims.js';
-import { verifyClaims } from '../src/verify.js';
+import { verifyClaims, excerpt } from '../src/verify.js';
 import { parseTranscript } from '../src/transcript.js';
 
 let dir;
@@ -64,4 +64,18 @@ test('parses the last turn of a transcript', () => {
   const { finalText, commands } = parseTranscript(lines.map((l) => JSON.stringify(l)).join('\n'));
   assert.equal(finalText, 'Fixed. Build succeeds.');
   assert.deepEqual(commands, ['npm test']);
+});
+
+test('failure excerpt keeps the real error, not just stack frames', () => {
+  const nodeFailure = [
+    'node:assert:128',
+    '  throw new AssertionError(obj);',
+    'AssertionError [ERR_ASSERTION]: auth.test: expected 200, got 401',
+    ...Array.from({ length: 20 }, (_, i) => `    at frame${i} (node:internal/modules/cjs/loader:${i})`),
+    'Node.js v26.5.1',
+  ].join('\r\n');
+  const out = excerpt(nodeFailure);
+  assert.match(out, /expected 200, got 401/);
+  assert.doesNotMatch(out, /at frame/);
+  assert.equal(excerpt('short\noutput'), 'short\noutput');
 });

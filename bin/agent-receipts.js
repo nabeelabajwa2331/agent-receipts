@@ -23,14 +23,14 @@ const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url),
 const HELP = `agent-receipts - verify what your AI agent claims, and stop it repeating mistakes
 
 Usage:
-  recyinit                      Install the hooks into ./.claude/settings.json
-  recycheck "<agent message>"   Verify claims in a message (or pipe it via stdin)
-  recycheck --transcript <file> Verify the last turn of a Claude Code transcript
-  recyremember "<correction>"   Save a correction, e.g. "use pnpm instead of npm"
-  recymemory                    List saved corrections
-  recyforget <id>               Delete a saved correction
-  recytrust [--yes]             Review and approve custom commands in .receipts.json
-  recyhook                     Run as a Claude Code hook (reads JSON on stdin)
+  npx @agentreceipts/recy init                      Install the hooks into ./.claude/settings.json
+  npx @agentreceipts/recy check "<agent message>"   Verify claims in a message (or pipe it via stdin)
+  npx @agentreceipts/recy check --transcript <file> Verify the last turn of a Claude Code transcript
+  npx @agentreceipts/recy remember "<correction>"   Save a correction, e.g. "use pnpm instead of npm"
+  npx @agentreceipts/recy memory                    List saved corrections
+  npx @agentreceipts/recy forget <id>               Delete a saved correction
+  npx @agentreceipts/recy trust [--yes]             Review and approve custom commands in .receipts.json
+  npx @agentreceipts/recy hook                     Run as a Claude Code hook (reads JSON on stdin)
 `;
 
 function readStdin() {
