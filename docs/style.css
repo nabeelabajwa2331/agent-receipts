@@ -44,7 +44,10 @@ body {
   height: 100vh;
   display: block;
   z-index: 0;
+  opacity: 0;
+  transition: opacity .8s ease;
 }
+#world.ready { opacity: 1; }
 .vignette {
   position: fixed;
   inset: 0;

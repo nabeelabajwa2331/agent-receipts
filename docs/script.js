@@ -103,7 +103,13 @@ try {
   document.documentElement.classList.add('no-webgl');
   canvas.remove();
 }
-if (renderer) start().catch(() => document.documentElement.classList.add('no-webgl'));
+// queueMicrotask: run after this whole module has evaluated (start() uses helpers defined below).
+if (renderer) queueMicrotask(() => {
+  start().catch((err) => {
+    console.error('3D scene failed to start:', err);
+    document.documentElement.classList.add('no-webgl');
+  });
+});
 
 /* ---------- canvas textures ---------- */
 
@@ -431,13 +437,12 @@ function scalarTrack(keys) {
    ===================================================================== */
 
 async function start() {
-  try { await Promise.race([document.fonts.ready, wait(1500)]); } catch { /* fonts optional */ }
-
-  renderer.setPixelRatio(Math.min(devicePixelRatio, innerWidth < 760 ? 1.5 : 1.75));
+  // Start right away: canvas text uses system fallback fonts if the web fonts aren't loaded yet.
+  renderer.setPixelRatio(Math.min(devicePixelRatio, innerWidth < 760 ? 1.25 : 1.5));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.1;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x05060a);
@@ -540,10 +545,9 @@ async function start() {
     group.position.copy(pos);
     group.lookAt(faceTo);
     scene.add(group);
-    const halo = new THREE.PointLight(KIND[verdict.kind].glow, 0, 3.5, 2);
-    halo.position.z = 0.6;
-    group.add(halo);
-    const card = { group, material, plain, judged, verdict, base: pos.clone(), phase: Math.random() * 6, isJudged: false, glow: 0, dwell: 0, halo };
+    // Cards glow through their emissive texture only. Real lights per card made the shaders
+    // so heavy that slow PCs took a long time to show the first frame.
+    const card = { group, material, plain, judged, verdict, base: pos.clone(), phase: Math.random() * 6, isJudged: false, glow: 0, dwell: 0 };
     cards.push(card);
     return card;
   }
@@ -885,7 +889,6 @@ async function start() {
     for (const c of cards) {
       c.glow = lerp(c.glow, c.isJudged ? 1 : 0, 1 - Math.exp(-dt * 4));
       c.material.emissiveIntensity = 0.06 + c.glow * 0.4;
-      c.halo.intensity = c.glow * 2.2;
       c.group.position.y = c.base.y + Math.sin(t * 1.1 + c.phase) * 0.12;
     }
     const heroFade = 1 - smooth(1.05, 1.3, s);
@@ -976,8 +979,26 @@ async function start() {
     frame(mobile ? 0.5 : framingX(s), mobile ? 0.3 : framingY(s));
 
     renderer.render(scene, camera);
+    if (first) canvas.classList.add('ready');
     first = false;
+
+    // Slow device? Drop to a cheaper render instead of stuttering.
+    if (!downgraded && ++frames > 45) {
+      slowTime += dt;
+      if (frames === 105 && slowTime / 60 > 1 / 32) {
+        downgraded = true;
+        renderer.setPixelRatio(1);
+        renderer.shadowMap.enabled = false;
+        spot.castShadow = false;
+        resize();
+      }
+    }
     requestAnimationFrame(frameLoop);
   }
+  let frames = 0;
+  let slowTime = 0;
+  let downgraded = false;
+  // Compile shaders without freezing the page (uses parallel compile where the browser supports it).
+  try { await renderer.compileAsync(scene, camera); } catch { /* render compiles on demand */ }
   requestAnimationFrame(frameLoop);
 }
