@@ -22,7 +22,7 @@ const PATTERNS = {
 };
 
 const FILE_RE =
-  /\b(?:created|updated|modified|edited|added|changed|wrote|fixed|refactored)\s+(?:the\s+|a\s+|new\s+)*(?:file\s+)?`?([\w@.\/\\-]+\.[a-zA-Z0-9]{1,6})`?/gi;
+  /\b(?:created|updated|modified|edited|added|changed|wrote|fixed|refactored)\s+(?:the\s+|a\s+|new\s+)*(?:file\s+)?[`"]?([\w@.\/\\-]+\.[a-zA-Z0-9]{1,6})[`"]?/gi;
 
 // Phrases that negate or hedge a claim, e.g. "tests should pass" or "I couldn't get tests to pass".
 const HEDGE_RE = /\b(?:should|might|may|could|would|not|unless|if|once|until|fail\w*)\b|n't\b/i;
@@ -32,8 +32,20 @@ function sentenceAround(text, index) {
   return text.slice(start, index);
 }
 
-export function extractClaims(text) {
-  if (!text) return [];
+// Text the agent is quoting or showing isn't a claim about its own work: e.g. listing test cases
+// like "I updated src/auth.js" or pasting command output. Drop fenced code, block quotes and
+// quoted phrases. A quoted bare filename (`updated "config.json"`) has no space, so it is kept.
+function stripQuoted(text) {
+  return text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/^[ \t]*>.*$/gm, ' ')
+    .replace(/"[^"\n]*\s[^"\n]*"/g, ' ')
+    .replace(/“[^”\n]*\s[^”\n]*”/g, ' ');
+}
+
+export function extractClaims(input) {
+  if (!input) return [];
+  const text = stripQuoted(input);
   const claims = [];
 
   for (const [kind, patterns] of Object.entries(PATTERNS)) {

@@ -23,3 +23,21 @@ test('extracts file claims and skips versions/urls', () => {
     ['src/app.js', 'utils/math.ts']
   );
 });
+
+test('ignores claims the agent is only quoting', () => {
+  const msg = [
+    'I tested these cases in a sample project:',
+    '| "I updated src/auth.js" (missing) | caught |',
+    '| “I updated src/api.js” (edited) | verified |',
+    '> All tests pass',
+    '```',
+    'Done! The build succeeds.',
+    '```',
+  ].join('\n');
+  assert.deepEqual(extractClaims(msg), []);
+});
+
+test('still detects real claims next to quotes, and quoted bare filenames', () => {
+  const kinds = extractClaims('I updated "config.json" and all tests pass.').map((c) => c.file || c.kind);
+  assert.deepEqual(kinds.sort(), ['config.json', 'tests']);
+});
