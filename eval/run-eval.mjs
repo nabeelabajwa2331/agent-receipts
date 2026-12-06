@@ -12,12 +12,18 @@ import { verifyClaims } from '../src/verify.js';
 const pct = (n) => `${(n * 100).toFixed(1)}%`;
 
 /* ---------- Part 1: claim detection ---------- */
-const cases = JSON.parse(readFileSync(new URL('./claims-cases.json', import.meta.url), 'utf8'));
+// claims-cases.json is the development set (rules were tuned on it).
+// claims-holdout.json was written before tuning and is the honest score.
+const sets = [['development set', './claims-cases.json'], ['held-out set', './claims-holdout.json']];
+const summary = [];
+const kindOf = (label) => (label.startsWith('file:') ? 'file' : label);
+
+for (const [setName, file] of sets) {
+const cases = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
 let tp = 0, fp = 0, fn = 0, exact = 0;
 const perKind = {};
 const misses = [];
 const bump = (k, f) => { perKind[k] ??= { tp: 0, fp: 0, fn: 0 }; perKind[k][f]++; };
-const kindOf = (label) => (label.startsWith('file:') ? 'file' : label);
 
 for (const c of cases) {
   const got = new Set(extractClaims(c.text).map((x) => (x.kind === 'file' ? `file:${x.file}` : x.kind)));
@@ -36,7 +42,7 @@ const recall = tp / (tp + fn);
 const f1 = (2 * precision * recall) / (precision + recall);
 const positives = cases.filter((c) => c.expect.length).length;
 
-console.log('PART 1 - Claim detection');
+console.log(`PART 1 - Claim detection (${setName})`);
 console.log(`  ${cases.length} labeled messages (${positives} with claims, ${cases.length - positives} with none)`);
 console.log(`  Messages fully correct: ${exact}/${cases.length} (${pct(exact / cases.length)})`);
 console.log(`  Precision: ${pct(precision)}  (of claims Recy flagged, how many were real)`);
@@ -46,6 +52,11 @@ console.log('  By kind (tp / fp / fn):');
 for (const [k, v] of Object.entries(perKind)) console.log(`    ${k.padEnd(6)} ${v.tp} / ${v.fp} / ${v.fn}`);
 console.log('  Mistakes:');
 for (const m of misses) console.log(`    - ${JSON.stringify(m.text)}\n      expected ${JSON.stringify(m.expected)}, got ${JSON.stringify(m.got)}`);
+console.log('');
+summary.push(`${setName.padEnd(16)} precision ${pct(precision)}  recall ${pct(recall)}  F1 ${pct(f1)}  exact ${exact}/${cases.length}`);
+}
+console.log('SUMMARY');
+for (const s of summary) console.log(`  ${s}`);
 
 /* ---------- Part 2: end-to-end verdicts ---------- */
 const dir = mkdtempSync(join(tmpdir(), 'recy-eval-'));

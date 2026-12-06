@@ -2,35 +2,61 @@
 
 const PATTERNS = {
   tests: [
-    /\b(?:all\s+)?(?:the\s+)?(?:unit\s+|integration\s+)?tests?\s+(?:are\s+|now\s+|still\s+)*(?:pass(?:es|ed|ing)?|green|succeed(?:s|ed)?)\b/i,
+    /\b(?:all\s+)?(?:the\s+)?(?:unit\s+|integration\s+|e2e\s+)?tests?\s+(?:are\s+|is\s+|now\s+|still\s+)*(?:pass(?:es|ed|ing)?|green|succeed(?:s|ed)?)\b/i,
     /\btest\s+suite\s+(?:now\s+)?(?:passes|passed|is\s+green|succeeds)\b/i,
     /\b\d+\s*\/\s*\d+\s+tests?\s+pass/i,
-    /\b\d+\s+(?:tests?\s+)?passing\b/i,
+    /\b\d+\s+(?:tests?\s+)?(?:passing|passed)\b/i, // "42 passing" (mocha), "37 passed" (pytest, jest)
+    /\btests?\s*:\s*(?:ok|pass(?:ed|ing)?|green)\b/i,
+    /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b[^?!\n]{0,25}?\b(?:pass(?:es|ed)?|succeed(?:s|ed)?|is\s+green)\b/i,
+    /\b(?:pytest|jest|vitest|mocha|go\s+test|cargo\s+test)\b[^?!\n]{0,30}?\bpass(?:es|ed)?\b/i,
   ],
   build: [
-    /\b(?:the\s+)?(?:build|compilation)\s+(?:now\s+)?(?:succeeds|succeeded|passes|passed|works|is\s+successful|completes?)\b/i,
-    /\b(?:builds|compiles)\s+(?:cleanly|successfully|without\s+errors)\b/i,
+    /\b(?:build|compilation)\s+(?:is\s+|now\s+|has\s+)*(?:succeeds|succeeded|passes|passed|works|successful|completes|completed|finished)\b/i,
+    /\b(?:builds|compiles|built|compiled)\s+(?:cleanly|successfully|without\s+errors)\b/i,
+    /\bsuccessfully\s+(?:built|compiled)\b/i,
+    /\bbuild\s*:\s*(?:ok|pass(?:ed)?|success(?:ful)?|green)\b/i,
   ],
   lint: [
-    /\b(?:lint(?:er|ing)?|eslint|ruff|flake8)\s+(?:now\s+|is\s+)*(?:clean|passes|passed|passing)\b/i,
-    /\bno\s+(?:more\s+)?lint(?:ing)?\s+(?:errors|warnings|issues)\b/i,
+    /\b(?:lint(?:er|ing)?|eslint|ruff|flake8|pylint)\s+(?:now\s+|is\s+|are\s+)*(?:clean|passes|passed|passing)\b/i,
+    /\bno\s+(?:more\s+)?lint(?:ing)?\s+(?:errors|warnings|issues|problems)\b/i,
+    /\b(?:eslint|ruff|flake8|pylint|lint)\s*:\s*(?:0|no)\s+(?:problems|errors|issues|warnings)\b/i,
+    /\b(?:eslint|ruff|flake8|pylint)\b[^?!\n]{0,20}?\b(?:it'?s|is|was)\s+clean\b/i,
   ],
   types: [
-    /\b(?:type[\s-]?check(?:s|ing|er)?|tsc|mypy)\s+(?:now\s+|is\s+)*(?:clean|passes|passed|passing|succeeds)\b/i,
+    /\b(?:type[\s-]?check(?:s|ing|er)?|tsc|mypy|pyright)\s+(?:now\s+|is\s+)*(?:clean|passes|passed|passing|succeeds)\b/i,
     /\bno\s+(?:more\s+)?type\s+errors\b/i,
+    /\b(?:tsc|mypy|pyright)\b[^?!\n]{0,25}?\b(?:0|zero)\s+errors\b/i,
   ],
 };
 
-const FILE_RE =
-  /\b(?:created|updated|modified|edited|added|changed|wrote|fixed|refactored)\s+(?:the\s+|a\s+|new\s+)*(?:file\s+)?[`"]?([\w@.\/\\-]+\.[a-zA-Z0-9]{1,6})[`"]?/gi;
+// "tests and lint both pass", "the build and the tests pass"
+const LIST_NOUN = String.raw`(?:the\s+)?(?:tests?|build|lint(?:ing)?|types|type[\s-]?checks?)`;
+const LIST_RE = new RegExp(
+  String.raw`\b(${LIST_NOUN}(?:\s*(?:,|and|&)\s*${LIST_NOUN})+)\s+(?:both\s+|all\s+)?(?:pass|passed|succeed|succeeded)\b`,
+  'i',
+);
+const nounKind = (n) => (/test/i.test(n) ? 'tests' : /build/i.test(n) ? 'build' : /lint/i.test(n) ? 'lint' : 'types');
 
-// Phrases that negate or hedge a claim, e.g. "tests should pass" or "I couldn't get tests to pass".
-const HEDGE_RE = /\b(?:should|might|may|could|would|not|unless|if|once|until|fail\w*)\b|n't\b/i;
+const VERBS = String.raw`(?:created|updated|modified|edited|added|changed|wrote|rewrote|fixed|refactored|deleted|removed|renamed|moved)`;
+const FILE = String.raw`[\`"]?([\w@.\/\\-]+\.[a-zA-Z0-9]{1,6})[\`"]?`;
+// "updated src/api.js", "created the file `a.ts`"
+const FILE_DIRECT = new RegExp(String.raw`\b${VERBS}\s+(?:the\s+|a\s+|new\s+)*(?:file\s+)?${FILE}`, 'gi');
+// "fixed the login bug in auth.js", "wrote tests for the parser in test/parser.test.js"
+const FILE_IN = new RegExp(String.raw`\b${VERBS}\b[^.;?!\n]{0,50}?\b(?:in|to|inside|within)\s+(?:the\s+file\s+)?${FILE}`, 'gi');
+// "...and `src/server.ts`" right after a file claim
+const FILE_MORE = new RegExp(String.raw`^\s*(?:,\s*(?:and\s+)?|and\s+|&\s*)(?:the\s+)?${FILE}`, 'i');
 
-function sentenceAround(text, index) {
-  const start = Math.max(text.lastIndexOf('.', index), text.lastIndexOf('\n', index)) + 1;
-  return text.slice(start, index);
-}
+// Words that negate, hedge or time-shift a claim anywhere in its sentence:
+// "tests should pass", "tests pass in CI but not locally", "before my change all tests passed".
+const HEDGE_RE =
+  /\b(?:should|might|may|could|would|not|unless|if|once|until|fail\w*|before|earlier|previously|yesterday|used\s+to|needs?\s+to|still\s+need)\b|n't\b/i;
+// Instructions and requests are not claims: "make sure all tests pass", "run npm test to check".
+const INSTRUCTION_RE = /\b(?:make\s+sure|ensure|to\s+(?:verify|check|confirm)|check\s+(?:that|whether|if)|let\s+me\s+know|please)\b/i;
+const IMPERATIVE_START =
+  /^\s*(?:[-*•]\s*)?(?:run|make\s+sure|please|ensure|check|confirm|verify|try|remember|can|could|would|will|do|does|did|is|are)\b/i;
+// Someone else did it or said it: "you updated package.json", "the README says tests pass".
+const OTHER_SUBJECT =
+  /\b(?:you|the\s+user|user|they|he|she|someone|readme|the\s+docs)\s+(?:said|says|updated|changed|edited|modified|created|wrote|claimed|mentioned|reported)\b/i;
 
 // Text the agent is quoting or showing isn't a claim about its own work: e.g. listing test cases
 // like "I updated src/auth.js" or pasting command output. Drop fenced code, block quotes and
@@ -43,31 +69,72 @@ function stripQuoted(text) {
     .replace(/“[^”\n]*\s[^”\n]*”/g, ' ');
 }
 
+function sentences(text) {
+  return text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+}
+
+// "0 failing", "no errors" and "fixed the failing test" are good news, not hedges.
+function neutralize(s) {
+  return s
+    .replace(/\b(?:0|zero|no)\s+(?:fail\w*|errors?|problems?|warnings?|issues?)\b/gi, ' ')
+    .replace(/\b(?:fix(?:ed|es)?|resolved|repaired)\s+(?:the\s+|a\s+|\d+\s+)?(?:\w+\s+){0,2}?fail\w*/gi, ' ')
+    .replace(/\bpass(?:es|ed|ing)?\b/gi, ' ');
+}
+
+function isAssertion(sentence) {
+  if (/\?\s*$/.test(sentence)) return false;
+  if (IMPERATIVE_START.test(sentence) || INSTRUCTION_RE.test(sentence)) return false;
+  if (OTHER_SUBJECT.test(sentence)) return false;
+  return !HEDGE_RE.test(neutralize(sentence));
+}
+
+function cleanFile(raw) {
+  const file = raw.replace(/[.,:;)]+$/, '');
+  if (/^v?\d+(\.\d+)*$/.test(file) || /^https?:/i.test(file)) return null; // versions, URLs
+  return file;
+}
+
 export function extractClaims(input) {
   if (!input) return [];
-  const text = stripQuoted(input);
   const claims = [];
+  const kinds = new Set();
+  const files = new Set();
+  const addKind = (kind, quote) => {
+    if (kinds.has(kind)) return;
+    kinds.add(kind);
+    claims.push({ kind, quote: quote.trim() });
+  };
+  const addFile = (raw, quote) => {
+    const file = cleanFile(raw);
+    if (!file || files.has(file)) return;
+    files.add(file);
+    claims.push({ kind: 'file', file, quote: quote.trim() });
+  };
 
-  for (const [kind, patterns] of Object.entries(PATTERNS)) {
-    for (const re of patterns) {
-      const m = re.exec(text);
-      if (!m) continue;
-      // Skip hedged claims ("tests should pass after you install X").
-      const prefix = sentenceAround(text, m.index) + m[0];
-      if (HEDGE_RE.test(prefix.replace(/\bpass(?:es|ed|ing)?\b/gi, ''))) continue;
-      claims.push({ kind, quote: m[0].trim() });
-      break;
+  for (const s of sentences(stripQuoted(input))) {
+    if (!isAssertion(s)) continue;
+
+    for (const [kind, patterns] of Object.entries(PATTERNS)) {
+      for (const re of patterns) {
+        const m = re.exec(s);
+        if (m) { addKind(kind, m[0]); break; }
+      }
+    }
+    const list = LIST_RE.exec(s);
+    if (list) for (const noun of list[1].split(/\s*(?:,|and|&)\s*/)) if (noun.trim()) addKind(nounKind(noun), list[0]);
+
+    for (const re of [FILE_DIRECT, FILE_IN]) {
+      for (const m of s.matchAll(re)) {
+        addFile(m[1], m[0]);
+        // follow "a.ts and b.ts" lists
+        let rest = s.slice(m.index + m[0].length);
+        let more;
+        while ((more = FILE_MORE.exec(rest))) {
+          addFile(more[1], more[0]);
+          rest = rest.slice(more[0].length);
+        }
+      }
     }
   }
-
-  const seen = new Set();
-  for (const m of text.matchAll(FILE_RE)) {
-    const file = m[1].replace(/[.,:;)]+$/, '');
-    if (/^\d+(\.\d+)*$/.test(file) || /^https?:/i.test(file)) continue; // version numbers, URLs
-    if (seen.has(file)) continue;
-    seen.add(file);
-    claims.push({ kind: 'file', file, quote: m[0].trim() });
-  }
-
   return claims;
 }

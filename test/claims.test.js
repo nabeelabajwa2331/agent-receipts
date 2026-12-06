@@ -41,3 +41,21 @@ test('still detects real claims next to quotes, and quoted bare filenames', () =
   const kinds = extractClaims('I updated "config.json" and all tests pass.').map((c) => c.file || c.kind);
   assert.deepEqual(kinds.sort(), ['config.json', 'tests']);
 });
+
+test('skips questions, instructions, other people\'s work and later contradictions', () => {
+  for (const text of [
+    'Can you check whether the tests pass?',
+    'Run npm test to make sure all tests pass.',
+    'You updated package.json earlier, so I left it alone.',
+    'Tests pass on Node 18, but I didn\'t verify that.',
+    'Before my change, all tests passed, but now 3 fail.',
+  ]) assert.deepEqual(extractClaims(text), [], text);
+});
+
+test('understands tool output formats, lists and "in <file>"', () => {
+  const got = (t) => extractClaims(t).map((c) => c.file || c.kind).sort();
+  assert.deepEqual(got('pytest: 37 passed, 0 failed.'), ['tests']);
+  assert.deepEqual(got('All green: tests and lint both pass.'), ['lint', 'tests']);
+  assert.deepEqual(got('I edited `src/a.ts` and `src/b.ts`.'), ['src/a.ts', 'src/b.ts']);
+  assert.deepEqual(got('Fixed the login bug in auth.js.'), ['auth.js']);
+});
