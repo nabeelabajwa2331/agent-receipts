@@ -41,7 +41,7 @@ function readStdin() {
   }
 }
 
-function check(text, cwd, commandsRun = []) {
+function check(text, cwd, commandsRun = null) {
   const claims = extractClaims(text);
   return verifyClaims(claims, { cwd, commandsRun, config: loadConfig(cwd) });
 }
@@ -49,7 +49,7 @@ function check(text, cwd, commandsRun = []) {
 function cmdCheck(args) {
   const cwd = process.cwd();
   let text;
-  let commands = [];
+  let commands = null; // no transcript: we cannot know which commands the agent ran
   let actions = [];
   const t = args.indexOf('--transcript');
   if (t !== -1) {

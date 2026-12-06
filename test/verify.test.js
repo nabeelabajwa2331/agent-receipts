@@ -79,3 +79,26 @@ test('failure excerpt keeps the real error, not just stack frames', () => {
   assert.doesNotMatch(out, /at frame/);
   assert.equal(excerpt('short\noutput'), 'short\noutput');
 });
+
+test('monorepo: runs checks in sub-projects when the root has none', async () => {
+  const { detectCommands } = await import('../src/verify.js');
+  const root = mkdtempSync(join(tmpdir(), 'receipts-mono-'));
+  mkdirSync(join(root, 'server'));
+  mkdirSync(join(root, 'client'));
+  mkdirSync(join(root, 'node_modules', 'junk'), { recursive: true });
+  writeFileSync(join(root, 'server', 'package.json'), JSON.stringify({ scripts: { test: 'vitest run', typecheck: 'tsc' } }));
+  writeFileSync(join(root, 'client', 'package.json'), JSON.stringify({ scripts: { test: 'jest', build: 'vite build' } }));
+  writeFileSync(join(root, 'node_modules', 'junk', 'package.json'), JSON.stringify({ scripts: { test: 'x' } }));
+  const cmds = detectCommands(root);
+  assert.match(cmds.tests, /--prefix "server" run --silent test/);
+  assert.match(cmds.tests, /--prefix "client" run --silent test/);
+  assert.doesNotMatch(cmds.tests, /junk/);
+  assert.match(cmds.build, /--prefix "client"/);
+  assert.match(cmds.types, /--prefix "server" run --silent typecheck/);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('manual checks (no transcript) never claim the agent skipped running something', () => {
+  const [r] = verifyClaims(extractClaims('The build succeeds.'), { cwd: dir, config: {} });
+  assert.equal(r.ranIt, undefined);
+});

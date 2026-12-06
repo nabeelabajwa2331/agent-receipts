@@ -1,6 +1,6 @@
 // Verifies claims by actually running the project's commands and checking files.
 
-import { existsSync, readFileSync, statSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, realpathSync, readdirSync } from 'node:fs';
 import { join, resolve, relative, isAbsolute, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { customCommands, isTrusted } from './trust.js';
@@ -28,26 +28,62 @@ export function loadConfig(cwd) {
   return config && typeof config === 'object' && !Array.isArray(config) ? config : {};
 }
 
-// Figure out which command verifies each kind of claim in this project.
-// `extra` holds approved custom commands from .receipts.json.
-export function detectCommands(cwd, extra = {}) {
+const TYPE_SCRIPTS = ['typecheck', 'type-check', 'types', 'tsc'];
+
+// Commands for one folder's package.json (or Python/TS config). `dir` is relative to the project
+// root ('' for the root itself); subfolders run through `npm --prefix` so it works on every OS.
+function folderCommands(cwd, dir) {
   const cmds = {};
-  const pkg = readJson(join(cwd, 'package.json'));
+  const abs = dir ? join(cwd, dir) : cwd;
+  const pkg = readJson(join(abs, 'package.json'));
   const scripts = (pkg && pkg.scripts) || {};
-  const run = (name) => `npm run --silent ${name}`;
+  const run = (name) => (dir ? `npm --prefix "${dir}" run --silent ${name}` : `npm run --silent ${name}`);
 
   if (scripts.test && !/no test specified/.test(scripts.test)) cmds.tests = run('test');
   if (scripts.build) cmds.build = run('build');
   if (scripts.lint) cmds.lint = run('lint');
-  const typeScript = ['typecheck', 'type-check', 'types', 'tsc'].find((s) => scripts[s]);
+  const typeScript = TYPE_SCRIPTS.find((s) => scripts[s]);
   if (typeScript) cmds.types = run(typeScript);
-  else if (existsSync(join(cwd, 'tsconfig.json'))) cmds.types = 'npx --no-install tsc --noEmit';
+  else if (existsSync(join(abs, 'tsconfig.json'))) {
+    cmds.types = dir ? `npx --no-install tsc --noEmit -p "${dir}"` : 'npx --no-install tsc --noEmit';
+  }
+  const isPython = ['pyproject.toml', 'pytest.ini', 'setup.py', 'setup.cfg'].some((f) => existsSync(join(abs, f)));
+  if (isPython && !cmds.tests) cmds.tests = dir ? `python -m pytest -q "${dir}"` : 'python -m pytest -q';
+  return cmds;
+}
 
-  const isPython = ['pyproject.toml', 'pytest.ini', 'setup.py', 'setup.cfg'].some((f) =>
-    existsSync(join(cwd, f))
+// Sub-projects in a repo without a root package.json: server/, client/, packages/*, apps/*.
+function subprojects(cwd) {
+  const list = (dir) => {
+    try {
+      return readdirSync(join(cwd, dir), { withFileTypes: true })
+        .filter((d) => d.isDirectory() && !d.name.startsWith('.') && d.name !== 'node_modules')
+        .map((d) => (dir ? `${dir}/${d.name}` : d.name));
+    } catch {
+      return [];
+    }
+  };
+  const top = list('');
+  const nested = ['packages', 'apps', 'services'].filter((d) => top.includes(d)).flatMap(list);
+  return [...top, ...nested].filter((d) =>
+    ['package.json', 'pyproject.toml', 'pytest.ini', 'setup.py', 'tsconfig.json'].some((f) => existsSync(join(cwd, d, f)))
   );
-  if (isPython && !cmds.tests) cmds.tests = 'python -m pytest -q';
+}
 
+// Figure out which command verifies each kind of claim in this project.
+// `extra` holds approved custom commands from .receipts.json.
+// If the root has no command for a kind, run that kind in every sub-project that has one
+// (all must pass), so monorepos with server/ and client/ folders are checked too.
+export function detectCommands(cwd, extra = {}) {
+  const cmds = folderCommands(cwd, '');
+  const missing = ['tests', 'build', 'lint', 'types'].filter((k) => !cmds[k] && !extra[k]);
+  if (missing.length) {
+    const subs = subprojects(cwd).map((d) => folderCommands(cwd, d));
+    for (const kind of missing) {
+      const found = subs.map((c) => c[kind]).filter(Boolean);
+      if (found.length) cmds[kind] = found.join(' && ');
+    }
+  }
   return { ...cmds, ...extra };
 }
 
@@ -114,7 +150,9 @@ function verifyFile(claim, cwd) {
     : { status: 'fail', detail: `\`${claim.file}\` exists but git shows no changes to it.` };
 }
 
-export function verifyClaims(claims, { cwd, commandsRun = [], config = {}, now = Date.now }) {
+// `commandsRun` is the list of commands from the agent's transcript, or null when there is no
+// transcript (a manual `check`); then we can't say whether the agent ran anything.
+export function verifyClaims(claims, { cwd, commandsRun = null, config = {}, now = Date.now }) {
   const custom = customCommands(config);
   const approved = custom && isTrusted(cwd, custom) ? custom : {};
   const commands = detectCommands(cwd, approved);
@@ -125,7 +163,7 @@ export function verifyClaims(claims, { cwd, commandsRun = [], config = {}, now =
   return claims.map((claim) => {
     if (claim.kind === 'file') return { claim, ...verifyFile(claim, cwd) };
 
-    const ranIt = commandsRun.some((c) => RAN_HINTS[claim.kind].test(c));
+    const ranIt = commandsRun ? commandsRun.some((c) => RAN_HINTS[claim.kind].test(c)) : undefined;
     if (custom && custom[claim.kind] && !approved[claim.kind]) {
       return {
         claim,

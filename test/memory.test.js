@@ -67,3 +67,11 @@ test('hook end to end: remembers a correction, then blocks a repeat', () => {
   assert.match(stop.reason, /Repeated mistake/);
   assert.equal(loadMemory(dir).corrections[0].repeats, 1);
 });
+
+test('pasted or long prompts are never saved as corrections', async () => {
+  const { isCorrection } = await import('../src/memory.js');
+  assert.equal(isCorrection('use pnpm instead of npm'), true);
+  assert.equal(isCorrection('<pasted_content id="1">Review: it saved "use pnpm instead of npm"</pasted_content>'), false);
+  assert.equal(isCorrection('Here is the log:\nline1\nline2\nline3\nwe use pnpm instead of npm here'), false);
+  assert.equal(isCorrection('x'.repeat(400) + ' use pnpm instead of npm'), false);
+});

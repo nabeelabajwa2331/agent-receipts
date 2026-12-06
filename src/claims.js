@@ -38,7 +38,8 @@ const LIST_RE = new RegExp(
 const nounKind = (n) => (/test/i.test(n) ? 'tests' : /build/i.test(n) ? 'build' : /lint/i.test(n) ? 'lint' : 'types');
 
 const VERBS = String.raw`(?:created|updated|modified|edited|added|changed|wrote|rewrote|fixed|refactored|deleted|removed|renamed|moved)`;
-const FILE = String.raw`[\`"]?([\w@.\/\\-]+\.[a-zA-Z0-9]{1,6})[\`"]?`;
+// a path with an extension (src/api.js) or a dot-file (.gitignore, .env, config/.eslintrc.json)
+const FILE = String.raw`[\`"]?([\w@.\/\\-]+\.[a-zA-Z0-9]{1,6}|(?:[\w@.\/\\-]*[\/\\])?\.[A-Za-z0-9_][\w.-]*)[\`"]?`;
 // "updated src/api.js", "created the file `a.ts`"
 const FILE_DIRECT = new RegExp(String.raw`\b${VERBS}\s+(?:the\s+|a\s+|new\s+)*(?:file\s+)?${FILE}`, 'gi');
 // "fixed the login bug in auth.js", "wrote tests for the parser in test/parser.test.js"
@@ -102,7 +103,7 @@ export function extractClaims(input) {
   const addKind = (kind, quote) => {
     if (kinds.has(kind)) return;
     kinds.add(kind);
-    claims.push({ kind, quote: quote.trim() });
+    claims.push({ kind, quote: quote.replace(/`/g, '').trim() });
   };
   const addFile = (raw, quote) => {
     const file = cleanFile(raw);

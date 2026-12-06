@@ -64,3 +64,14 @@ test('files in a list are quoted with their verb', () => {
   const quotes = extractClaims('I updated src/api.js and src/auth.js.').map((c) => c.quote);
   assert.deepEqual(quotes, ['updated src/api.js', 'updated src/auth.js']);
 });
+
+test('detects dot-files', () => {
+  const files = (t) => extractClaims(t).map((c) => c.file);
+  assert.deepEqual(files('I updated .gitignore.'), ['.gitignore']);
+  assert.deepEqual(files('Created .env.local and edited config/.eslintrc.json.'), ['.env.local', 'config/.eslintrc.json']);
+  assert.deepEqual(files('I updated src/api.js.'), ['src/api.js']);
+});
+
+test('quotes never contain stray backticks', () => {
+  assert.equal(extractClaims('Verified: `vitest` really passed.')[0].quote.includes('`'), false);
+});

@@ -45,7 +45,13 @@ export function extractRule(text) {
   return null;
 }
 
+// A correction is a short instruction typed by the user. Long or pasted prompts (logs, reviews,
+// docs) often *mention* phrases like "use pnpm instead of npm" without asking for anything.
+const MAX_CORRECTION_LENGTH = 300;
+
 export function isCorrection(prompt) {
+  if (!prompt || prompt.length > MAX_CORRECTION_LENGTH || /<pasted_content\b/i.test(prompt)) return false;
+  if (prompt.split('\n').filter((l) => l.trim()).length > 3) return false;
   return Boolean(extractRule(prompt)) || STRONG_CORRECTION_RE.test(prompt);
 }
 
