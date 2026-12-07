@@ -376,7 +376,9 @@ export function verifyClaims(
   const timeoutMs = (Number(config.timeoutSeconds) || 300) * 1000;
   const deadline = now() + (Number(config.totalTimeoutSeconds) || DEFAULT_TOTAL_SECONDS) * 1000;
   const waitMs = (config.waitForOtherRunsSeconds ?? 90) * 1000;
-  const save = persist ?? (hookMode && canPersist(cwd));
+  // Cache, flaky memory and the decision log live in .receipts/ once Recy is set up in the project,
+  // for hook runs and manual `check` runs alike.
+  const save = persist ?? canPersist(cwd);
   const state = save ? loadState(cwd) : { results: {}, flaky: {} };
   // A run only proves something if its exit code is the check's own: `npm test | tail`, `a; b`,
   // `a || b` or `a &` report the status of something else. `cd x && npm test` is fine.
@@ -510,7 +512,7 @@ export function verifyClaims(
     saveState(cwd, state);
     for (const r of results) {
       logDecision(cwd, {
-        claim: r.claim.quote, kind: r.claim.kind, status: r.status, command: r.command,
+        source: hookMode ? 'hook' : 'check', claim: r.claim.quote, kind: r.claim.kind, status: r.status, command: r.command,
         reused: r.reused || undefined, cached: r.cached || undefined,
       });
     }

@@ -327,7 +327,10 @@ function cmdLog(args) {
   const icon = { pass: '✅', fail: '❌', unverified: '⚠️' };
   for (const e of entries) {
     const how = e.reused ? ' (reused agent run)' : e.cached ? ' (cached)' : '';
-    console.log(`${e.at.slice(0, 19).replace('T', ' ')}  ${icon[e.status] || '?'} ${JSON.stringify(e.claim)}${e.command ? `  via ${e.command}` : ''}${how}`);
+    const d = new Date(e.at); // shown in your local time
+    const when = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${d.toTimeString().slice(0, 8)}`;
+    const src = e.source === 'check' ? ' [manual check]' : '';
+    console.log(`${when}  ${icon[e.status] || '?'} ${JSON.stringify(e.claim)}${e.command ? `  via ${e.command}` : ''}${how}${src}`);
   }
 }
 

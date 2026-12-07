@@ -240,3 +240,13 @@ test('init does not warn about a shared database once a separate one is configur
   assert.match(out, /✓ Recy runs your tests on its own database \(TEST_DATABASE_URL/);
   assert.doesNotMatch(out, /shared database or a single worker/);
 });
+
+test('manual checks are logged too, marked as such, with local times in `log`', () => {
+  const dir = project('logcheck', { 'package.json': pkg(PASS) });
+  mkdirSync(join(dir, '.receipts'));
+  spawnSync(process.execPath, [BIN, 'check', 'All tests pass.'], { cwd: dir, encoding: 'utf8' });
+  const out = spawnSync(process.execPath, [BIN, 'log'], { cwd: dir, encoding: 'utf8' }).stdout;
+  assert.match(out, /✅ "All tests pass".*\[manual check\]/);
+  const local = new Date();
+  assert.match(out, new RegExp(`^${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, '0')}`));
+});
