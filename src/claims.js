@@ -89,6 +89,19 @@ function isAssertion(sentence) {
   return !HEDGE_RE.test(neutralize(sentence));
 }
 
+// "the new parser tests pass", "my tests pass", "auth tests pass" are about some tests, not the
+// whole suite. "all tests", "the tests", "unit tests", "existing tests", "42 tests" are not.
+const WHOLE_SUITE_WORDS = new Set([
+  'all', 'the', 'unit', 'integration', 'e2e', 'full', 'entire', 'whole', 'existing', 'remaining',
+  'both', 'and', 'now', 'so', 'then', 'and', 'that', 'other', 'every', 'test',
+]);
+function isScopedTests(sentence, match) {
+  if (/^\s*(?:all|the\s+(?:full|entire|whole))\b/i.test(match[0]) || !/^\s*tests?\b/i.test(match[0])) return false;
+  const prev = sentence.slice(0, match.index).trim().split(/\s+/).pop() || '';
+  if (!/^[a-z-]+$/i.test(prev)) return false; // start of sentence, a number, a path, punctuation
+  return !WHOLE_SUITE_WORDS.has(prev.toLowerCase());
+}
+
 function cleanFile(raw) {
   const file = raw.replace(/[.,:;)]+$/, '');
   if (/^v?\d+(\.\d+)*$/.test(file) || /^https?:/i.test(file)) return null; // versions, URLs
@@ -100,10 +113,12 @@ export function extractClaims(input) {
   const claims = [];
   const kinds = new Set();
   const files = new Set();
-  const addKind = (kind, quote) => {
+  const addKind = (kind, quote, scoped = false) => {
     if (kinds.has(kind)) return;
     kinds.add(kind);
-    claims.push({ kind, quote: quote.replace(/`/g, '').trim() });
+    const claim = { kind, quote: quote.replace(/`/g, '').trim() };
+    if (scoped) claim.scoped = true;
+    claims.push(claim);
   };
   const addFile = (raw, quote) => {
     const file = cleanFile(raw);
@@ -118,7 +133,7 @@ export function extractClaims(input) {
     for (const [kind, patterns] of Object.entries(PATTERNS)) {
       for (const re of patterns) {
         const m = re.exec(s);
-        if (m) { addKind(kind, m[0]); break; }
+        if (m) { addKind(kind, m[0], kind === 'tests' && isScopedTests(s, m)); break; }
       }
     }
     const list = LIST_RE.exec(s);

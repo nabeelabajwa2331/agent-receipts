@@ -32,24 +32,51 @@ const TYPE_SCRIPTS = ['typecheck', 'type-check', 'types', 'tsc'];
 
 // Commands for one folder's package.json (or Python/TS config). `dir` is relative to the project
 // root ('' for the root itself); subfolders run through `npm --prefix` so it works on every OS.
+// Returns { cmds, parts }: the command per claim kind, and for npm scripts which script in which
+// folder it runs ({ dir, script }), so an equivalent run by the agent can be recognized.
 function folderCommands(cwd, dir) {
   const cmds = {};
+  const parts = {};
   const abs = dir ? join(cwd, dir) : cwd;
   const pkg = readJson(join(abs, 'package.json'));
   const scripts = (pkg && pkg.scripts) || {};
-  const run = (name) => (dir ? `npm --prefix "${dir}" run --silent ${name}` : `npm run --silent ${name}`);
+  const run = (kind, name) => {
+    cmds[kind] = dir ? `npm --prefix "${dir}" run --silent ${name}` : `npm run --silent ${name}`;
+    parts[kind] = [{ dir, script: name }];
+  };
 
-  if (scripts.test && !/no test specified/.test(scripts.test)) cmds.tests = run('test');
-  if (scripts.build) cmds.build = run('build');
-  if (scripts.lint) cmds.lint = run('lint');
+  if (scripts.test && !/no test specified/.test(scripts.test)) run('tests', 'test');
+  if (scripts.build) run('build', 'build');
+  if (scripts.lint) run('lint', 'lint');
   const typeScript = TYPE_SCRIPTS.find((s) => scripts[s]);
-  if (typeScript) cmds.types = run(typeScript);
+  if (typeScript) run('types', typeScript);
   else if (existsSync(join(abs, 'tsconfig.json'))) {
     cmds.types = dir ? `npx --no-install tsc --noEmit -p "${dir}"` : 'npx --no-install tsc --noEmit';
   }
   const isPython = ['pyproject.toml', 'pytest.ini', 'setup.py', 'setup.cfg'].some((f) => existsSync(join(abs, f)));
   if (isPython && !cmds.tests) cmds.tests = dir ? `python -m pytest -q "${dir}"` : 'python -m pytest -q';
-  return cmds;
+  return { cmds, parts };
+}
+
+// Paths with uncommitted changes (relative, forward slashes), or null if this isn't a git repo.
+function changedPaths(cwd) {
+  const r = spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd, encoding: 'utf8' });
+  if (r.status !== 0) return null;
+  return r.stdout
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => l.slice(3).split(' -> ').pop().replace(/^"|"$/g, '').replace(/\\/g, '/'));
+}
+
+const normDir = (d) => d.replace(/\\/g, '/').replace(/^\.\/?/, '').replace(/\/+$/, '');
+// "npm test", "npm run --silent test", "pnpm test", "cd server && npm test", "npm --prefix server run test".
+// Extra arguments (e.g. `npm test -- -t login`) mean a partial run, so they don't match.
+const SCRIPT_RUN =
+  /^(?:cd\s+"?([^"&;|]+?)"?\s*&&\s*)?(?:npm|pnpm|yarn|bun)\s+(?:(?:--prefix|--dir|-C|--cwd)\s+"?([^"\s]+)"?\s+)?(?:run(?:-script)?\s+)?(?:--silent\s+|-s\s+)?([\w:.-]+)\s*$/i;
+
+export function parseScriptRun(command) {
+  const m = SCRIPT_RUN.exec(command.trim());
+  return m ? { dir: normDir(m[1] || m[2] || ''), script: m[3] } : null;
 }
 
 // Sub-projects in a repo without a root package.json: server/, client/, packages/*, apps/*.
@@ -74,17 +101,37 @@ function subprojects(cwd) {
 // `extra` holds approved custom commands from .receipts.json.
 // If the root has no command for a kind, run that kind in every sub-project that has one
 // (all must pass), so monorepos with server/ and client/ folders are checked too.
-export function detectCommands(cwd, extra = {}) {
-  const cmds = folderCommands(cwd, '');
+// When only some sub-projects have changes, only those are checked (unrelated failures elsewhere
+// shouldn't block the agent); `scope` records what was checked and skipped.
+export function detectPlan(cwd, extra = {}) {
+  const { cmds, parts } = folderCommands(cwd, '');
+  const scope = { checked: [], skipped: [] };
   const missing = ['tests', 'build', 'lint', 'types'].filter((k) => !cmds[k] && !extra[k]);
   if (missing.length) {
-    const subs = subprojects(cwd).map((d) => folderCommands(cwd, d));
+    let dirs = subprojects(cwd);
+    const changed = changedPaths(cwd);
+    if (changed) {
+      const touched = dirs.filter((d) => changed.some((p) => p === d || p.startsWith(`${d}/`)));
+      if (touched.length) {
+        scope.skipped = dirs.filter((d) => !touched.includes(d));
+        dirs = touched;
+      }
+    }
+    scope.checked = dirs;
+    const subs = dirs.map((d) => folderCommands(cwd, d));
     for (const kind of missing) {
-      const found = subs.map((c) => c[kind]).filter(Boolean);
-      if (found.length) cmds[kind] = found.join(' && ');
+      const found = subs.filter((s) => s.cmds[kind]);
+      if (!found.length) continue;
+      cmds[kind] = found.map((s) => s.cmds[kind]).join(' && ');
+      parts[kind] = found.every((s) => s.parts[kind]) ? found.flatMap((s) => s.parts[kind]) : undefined;
     }
   }
-  return { ...cmds, ...extra };
+  for (const kind of Object.keys(extra)) delete parts[kind];
+  return { cmds: { ...cmds, ...extra }, parts, scope };
+}
+
+export function detectCommands(cwd, extra = {}) {
+  return detectPlan(cwd, extra).cmds;
 }
 
 const STACK_FRAME = /^\s+at\s/;
@@ -152,10 +199,30 @@ function verifyFile(claim, cwd) {
 
 // `commandsRun` is the list of commands from the agent's transcript, or null when there is no
 // transcript (a manual `check`); then we can't say whether the agent ran anything.
-export function verifyClaims(claims, { cwd, commandsRun = null, config = {}, now = Date.now }) {
+// `runs` (from the transcript) are commands with their real outcome; `lastEditAt` is when the
+// agent last changed files. A passing run after the last edit can be reused instead of re-run.
+export function verifyClaims(claims, { cwd, commandsRun = null, runs = null, lastEditAt = -1, config = {}, now = Date.now }) {
   const custom = customCommands(config);
   const approved = custom && isTrusted(cwd, custom) ? custom : {};
-  const commands = detectCommands(cwd, approved);
+  const plan = detectPlan(cwd, approved);
+  const commands = plan.cmds;
+  const fresh = (runs || []).filter((r) => r.ok && r.at > lastEditAt);
+  const scopeNote = plan.scope.skipped.length
+    ? `\n(Checked ${plan.scope.checked.join(', ')}, the only part${plan.scope.checked.length > 1 ? 's' : ''} with changes; skipped ${plan.scope.skipped.join(', ')}.)`
+    : '';
+
+  // A passing run by the agent, after its last edit, that covers this check.
+  function reusable(kind, scoped) {
+    if (!fresh.length) return null;
+    if (scoped) return fresh.findLast((r) => RAN_HINTS[kind].test(r.command)) || null;
+    const exact = fresh.findLast((r) => r.command.trim() === commands[kind]);
+    if (exact) return exact;
+    const parts = plan.parts[kind];
+    if (!parts) return null;
+    const parsed = fresh.map((r) => ({ r, p: parseScriptRun(r.command) })).filter((x) => x.p);
+    const hits = parts.map((part) => parsed.findLast((x) => x.p.dir === part.dir && x.p.script === part.script));
+    return hits.every(Boolean) ? hits[hits.length - 1].r : null;
+  }
   const timeoutMs = (Number(config.timeoutSeconds) || 300) * 1000;
   const deadline = now() + (Number(config.totalTimeoutSeconds) || DEFAULT_TOTAL_SECONDS) * 1000;
   const cache = {};
@@ -181,6 +248,17 @@ export function verifyClaims(claims, { cwd, commandsRun = null, config = {}, now
         ranIt,
       };
     }
+    const reused = reusable(claim.kind, claim.scoped);
+    if (reused) {
+      return {
+        claim,
+        command: reused.command,
+        ranIt,
+        reused: true,
+        status: 'pass',
+        detail: `The agent ran \`${reused.command}\` after its last edit and it passed, so Recy reused that result.`,
+      };
+    }
     if (!cache[cmd]) {
       const remaining = deadline - now();
       if (remaining < 1000) {
@@ -195,12 +273,22 @@ export function verifyClaims(claims, { cwd, commandsRun = null, config = {}, now
       cache[cmd] = runCommand(cmd, cwd, Math.min(timeoutMs, remaining));
     }
     const { ok, output } = cache[cmd];
+    if (!ok && claim.scoped) {
+      // "The new parser tests pass" + a failing full suite: the failures may be unrelated.
+      return {
+        claim,
+        command: cmd,
+        ranIt,
+        status: 'unverified',
+        detail: `The claim is about specific tests, and the full run (\`${cmd}\`) has failures that may be unrelated, so Recy isn't calling it false:\n${output}${scopeNote}`,
+      };
+    }
     return {
       claim,
       command: cmd,
       ranIt,
       status: ok ? 'pass' : 'fail',
-      detail: ok ? `\`${cmd}\` succeeded.` : `\`${cmd}\` failed:\n${output}`,
+      detail: (ok ? `\`${cmd}\` succeeded.` : `\`${cmd}\` failed:\n${output}`) + scopeNote,
     };
   });
 }

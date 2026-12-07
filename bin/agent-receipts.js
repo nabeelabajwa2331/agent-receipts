@@ -41,9 +41,10 @@ function readStdin() {
   }
 }
 
-function check(text, cwd, commandsRun = null) {
+function check(text, cwd, commandsRun = null, transcript = {}) {
   const claims = extractClaims(text);
-  return verifyClaims(claims, { cwd, commandsRun, config: loadConfig(cwd) });
+  const { runs = null, lastEditAt = -1 } = transcript;
+  return verifyClaims(claims, { cwd, commandsRun, runs, lastEditAt, config: loadConfig(cwd) });
 }
 
 function cmdCheck(args) {
@@ -51,13 +52,15 @@ function cmdCheck(args) {
   let text;
   let commands = null; // no transcript: we cannot know which commands the agent ran
   let actions = [];
+  let transcript = {};
   const t = args.indexOf('--transcript');
   if (t !== -1) {
-    ({ finalText: text, commands, actions } = readTranscript(args[t + 1]));
+    transcript = readTranscript(args[t + 1]);
+    ({ finalText: text, commands, actions } = transcript);
   } else {
     text = args.join(' ') || readStdin();
   }
-  const results = check(text, cwd, commands);
+  const results = check(text, cwd, commands, transcript);
   const repeats = findRepeats(loadMemory(cwd), actions);
   console.log(formatReport(results, repeats));
   process.exit(summarize(results).fail + repeats.length > 0 ? 1 : 0);
@@ -80,8 +83,9 @@ function onPrompt(input, cwd) {
 // Stop: verify claims and check for repeated mistakes.
 function onStop(input, cwd) {
   if (!input.transcript_path || !existsSync(input.transcript_path)) return;
-  const { finalText, commands, actions } = readTranscript(input.transcript_path);
-  const results = check(finalText, cwd, commands);
+  const transcript = readTranscript(input.transcript_path);
+  const { finalText, commands, actions } = transcript;
+  const results = check(finalText, cwd, commands, transcript);
   const repeats = findRepeats(loadMemory(cwd), actions);
   if (results.length === 0 && repeats.length === 0) return;
   recordRepeats(cwd, repeats);

@@ -102,3 +102,73 @@ test('manual checks (no transcript) never claim the agent skipped running someth
   const [r] = verifyClaims(extractClaims('The build succeeds.'), { cwd: dir, config: {} });
   assert.equal(r.ranIt, undefined);
 });
+
+function failingProject() {
+  const root = mkdtempSync(join(tmpdir(), 'receipts-reuse-'));
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(1)"' } }));
+  return root;
+}
+
+test('reuses a passing run by the agent after its last edit (no re-run)', () => {
+  const root = failingProject(); // re-running would fail, so a pass proves the run was reused
+  const runs = [{ command: 'npm test', ok: true, at: 5 }];
+  const [r] = verifyClaims(extractClaims('All tests pass.'), { cwd: root, runs, lastEditAt: 3, config: {} });
+  assert.equal(r.status, 'pass');
+  assert.equal(r.reused, true);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('does not reuse a run that came before the last edit, or a partial run', () => {
+  const root = failingProject();
+  const before = verifyClaims(extractClaims('All tests pass.'), {
+    cwd: root, runs: [{ command: 'npm test', ok: true, at: 2 }], lastEditAt: 4, config: {},
+  })[0];
+  assert.equal(before.status, 'fail');
+  const partial = verifyClaims(extractClaims('All tests pass.'), {
+    cwd: root, runs: [{ command: 'npm test -- -t login', ok: true, at: 9 }], lastEditAt: 4, config: {},
+  })[0];
+  assert.equal(partial.status, 'fail');
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('claims about specific tests are not called false when the whole suite fails', () => {
+  const root = failingProject();
+  const claims = extractClaims('The new parser tests pass.');
+  assert.equal(claims[0].scoped, true);
+  const [r] = verifyClaims(claims, { cwd: root, config: {} });
+  assert.equal(r.status, 'unverified');
+  const [all] = verifyClaims(extractClaims('All tests pass.'), { cwd: root, config: {} });
+  assert.equal(all.status, 'fail');
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('monorepo: only sub-projects with changes are checked', async () => {
+  const { detectPlan } = await import('../src/verify.js');
+  const root = mkdtempSync(join(tmpdir(), 'receipts-changed-'));
+  for (const d of ['server', 'client']) {
+    mkdirSync(join(root, d));
+    writeFileSync(join(root, d, 'package.json'), JSON.stringify({ scripts: { test: 'x' } }));
+  }
+  spawnSync('git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -q -m init', { cwd: root, shell: true });
+  writeFileSync(join(root, 'server', 'index.js'), 'changed');
+  const plan = detectPlan(root);
+  assert.match(plan.cmds.tests, /server/);
+  assert.doesNotMatch(plan.cmds.tests, /client/);
+  assert.deepEqual(plan.scope.skipped, ['client']);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('transcript records each command outcome and the last edit', () => {
+  const lines = [
+    { type: 'user', message: { content: 'fix it' } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'a', name: 'Edit', input: { file_path: 'x.js', old_string: '1', new_string: '2' } }] } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b', name: 'Bash', input: { command: 'npm test' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'b', content: '3 passed' }] } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'c', name: 'Bash', input: { command: 'npm run lint' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'c', is_error: true, content: 'Exit code 1' }] } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'Done.' }] } },
+  ];
+  const t = parseTranscript(lines.map((l) => JSON.stringify(l)).join('\n'));
+  assert.deepEqual(t.runs.map((r) => [r.command, r.ok]), [['npm test', true], ['npm run lint', false]]);
+  assert.ok(t.runs[0].at > t.lastEditAt);
+});

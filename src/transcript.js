@@ -3,6 +3,18 @@
 
 import { readFileSync } from 'node:fs';
 
+const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+// Shell commands that may change files. Erring on the side of "changed" only means Recy
+// re-runs a check instead of reusing the agent's earlier result.
+const MUTATING_COMMAND =
+  /(?:^|[;&|(]\s*)(?:rm|mv|cp|touch|mkdir|tee|patch|sed\s+-i|git\s+(?:checkout|apply|reset|restore|stash|merge|rebase|pull|cherry-pick|switch)|(?:npm|pnpm|yarn|bun)\s+(?:i|install|add|remove|uninstall|update|upgrade)|pip\s+install)\b|[^2&]>(?!&)/i;
+
+function resultText(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map((c) => (c && typeof c.text === 'string' ? c.text : '')).join('\n');
+  return '';
+}
+
 function isRealUserPrompt(entry) {
   if (entry.type !== 'user' || !entry.message) return false;
   const c = entry.message.content;
@@ -30,15 +42,37 @@ export function parseTranscript(jsonl) {
   const texts = [];
   const commands = [];
   const actions = [];
+  const runs = []; // shell commands with their real outcome, from Claude Code's tool results
+  const pending = new Map();
+  let step = 0;
+  let lastEditAt = -1; // step of the last tool call that could have changed files
   const strings = (arr) => arr.filter((s) => typeof s === 'string').join('\n');
   for (const e of entries.slice(start)) {
-    if (e.type !== 'assistant' || !e.message) continue;
+    if (!e.message) continue;
     const content = Array.isArray(e.message.content) ? e.message.content : [];
+    if (e.type === 'user') {
+      for (const b of content) {
+        if (!b || b.type !== 'tool_result' || !pending.has(b.tool_use_id)) continue;
+        const run = pending.get(b.tool_use_id);
+        run.ok = !b.is_error && !/\bExit code [1-9]\d*/i.test(resultText(b.content));
+        run.done = true;
+      }
+      continue;
+    }
+    if (e.type !== 'assistant') continue;
     for (const block of content) {
+      step++;
       if (block.type === 'text' && block.text) texts.push(block.text);
       if (block.type !== 'tool_use' || !block.input) continue;
       const i = block.input;
-      if (typeof i.command === 'string') commands.push(i.command);
+      if (EDIT_TOOLS.has(block.name)) lastEditAt = step;
+      if (typeof i.command === 'string') {
+        commands.push(i.command);
+        const run = { command: i.command, at: step, ok: false, done: false };
+        if (block.id) pending.set(block.id, run);
+        runs.push(run);
+        if (MUTATING_COMMAND.test(i.command)) lastEditAt = step;
+      }
       const edits = Array.isArray(i.edits) ? i.edits : [];
       // What this tool call introduced vs. replaced (Bash, Write, Edit, MultiEdit, NotebookEdit).
       actions.push({
@@ -49,7 +83,7 @@ export function parseTranscript(jsonl) {
     }
   }
 
-  return { finalText: texts.join('\n'), commands, actions };
+  return { finalText: texts.join('\n'), commands, actions, runs: runs.filter((r) => r.done), lastEditAt };
 }
 
 export function readTranscript(path) {

@@ -100,4 +100,6 @@ for (const s of scenarios) {
   console.log(`  ${ok ? 'OK  ' : 'MISS'} ${s.name.padEnd(22)} expected ${s.truth.padEnd(10)} got ${got}`);
 }
 console.log(`  Verdict accuracy: ${right}/${scenarios.length} (${pct(right / scenarios.length)})`);
+// Verdicts come from real commands, so anything below 100% is a bug: fail CI.
+if (right !== scenarios.length) process.exitCode = 1;
 rmSync(dir, { recursive: true, force: true });
