@@ -18,8 +18,9 @@ export function formatReport(results, repeats = []) {
   for (const r of results) {
     lines.push(`${ICON[r.status]} "${r.claim.quote}"`);
     lines.push('   ' + r.detail.split('\n').join('\n   '));
-    if (r.ranIt === false && r.claim.kind !== 'file') {
-      lines.push('   (the agent never ran a command for this before claiming it)');
+    // Only worth saying when the claim didn't hold up: "it said so without checking".
+    if (r.ranIt === false && r.claim.kind !== 'file' && r.status !== 'pass') {
+      lines.push('   (the agent said this without running a check first)');
     }
   }
   for (const r of repeats) lines.push(`🔁 Repeated mistake: ${repeatLine(r)}`);

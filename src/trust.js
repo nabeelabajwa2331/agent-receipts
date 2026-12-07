@@ -38,6 +38,26 @@ export function customCommands(config) {
   return c;
 }
 
+// Extra environment variables for Recy's own runs, e.g. a separate test database:
+// { "env": { "DATABASE_URL": "postgres://localhost/test_recy" } }. Variables can change what a
+// command does (NODE_OPTIONS, PATH...), so they need approval just like custom commands.
+export function customEnv(config) {
+  const e = config && config.env;
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return null;
+  const entries = Object.entries(e);
+  if (entries.length === 0 || entries.some(([k, v]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) || typeof v !== 'string')) return null;
+  return e;
+}
+
+// Everything in .receipts.json that needs approval. Commands-only configs hash exactly as before,
+// so existing approvals stay valid.
+export function trustedSettings(config) {
+  const commands = customCommands(config);
+  const env = customEnv(config);
+  if (!commands && !env) return null;
+  return env ? { commands: commands || {}, env } : commands;
+}
+
 export function commandsHash(commands) {
   const sorted = Object.keys(commands)
     .sort()

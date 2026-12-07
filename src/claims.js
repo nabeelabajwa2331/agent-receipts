@@ -102,6 +102,18 @@ function isScopedTests(sentence, match) {
   return !WHOLE_SUITE_WORDS.has(prev.toLowerCase());
 }
 
+const WHOLE_RE = /^\s*(?:all|every|the\s+(?:full|entire|whole))\b|\b(?:full|entire|whole)\s+(?:test\s+)?suite\b/i;
+
+// The word naming which part of the project a claim is about: "Client tests passed" -> "client",
+// "the server build succeeds" -> "server". Verification decides whether it is a real sub-project.
+function claimTarget(sentence, match) {
+  const lead = match[0].match(/^\s*(?:the\s+)?([a-z][\w-]*)\s+(?=tests?\b|build\b|lint|type)/i);
+  if (lead && !WHOLE_SUITE_WORDS.has(lead[1].toLowerCase())) return lead[1].toLowerCase();
+  const prev = sentence.slice(0, match.index).trim().split(/\s+/).pop() || '';
+  if (!/^[a-z][\w-]*$/i.test(prev) || WHOLE_SUITE_WORDS.has(prev.toLowerCase())) return null;
+  return prev.toLowerCase();
+}
+
 function cleanFile(raw) {
   const file = raw.replace(/[.,:;)]+$/, '');
   if (/^v?\d+(\.\d+)*$/.test(file) || /^https?:/i.test(file)) return null; // versions, URLs
@@ -113,11 +125,13 @@ export function extractClaims(input) {
   const claims = [];
   const kinds = new Set();
   const files = new Set();
-  const addKind = (kind, quote, scoped = false) => {
+  const addKind = (kind, quote, scoped = false, target = null, whole = false) => {
     if (kinds.has(kind)) return;
     kinds.add(kind);
     const claim = { kind, quote: quote.replace(/`/g, '').trim() };
     if (scoped) claim.scoped = true;
+    if (target) claim.target = target; // "client tests passed" -> only check client/
+    if (whole) claim.whole = true; // "all tests pass" -> check every part of the project
     claims.push(claim);
   };
   const addFile = (raw, quote) => {
@@ -133,7 +147,15 @@ export function extractClaims(input) {
     for (const [kind, patterns] of Object.entries(PATTERNS)) {
       for (const re of patterns) {
         const m = re.exec(s);
-        if (m) { addKind(kind, m[0], kind === 'tests' && isScopedTests(s, m)); break; }
+        if (!m) continue;
+        const target = claimTarget(s, m);
+        // Quote the part name too: "Client tests passed", not just "tests passed".
+        const prev = s.slice(0, m.index).trim().split(/\s+/).pop() || '';
+        const quote = target && prev.toLowerCase() === target ? `${prev} ${m[0]}` : m[0];
+        const before = s.slice(Math.max(0, m.index - 20), m.index);
+        const whole = WHOLE_RE.test(m[0]) || /\b(?:all|every|entire|whole|full)\s+(?:the\s+)?(?:\d+\s+)?$/i.test(before);
+        addKind(kind, quote, kind === 'tests' && isScopedTests(s, m), target, whole);
+        break;
       }
     }
     const list = LIST_RE.exec(s);

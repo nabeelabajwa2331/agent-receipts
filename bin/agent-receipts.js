@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, cpSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
 import { extractClaims } from '../src/claims.js';
 import { readTranscript } from '../src/transcript.js';
-import { verifyClaims, loadConfig } from '../src/verify.js';
+import { verifyClaims, loadConfig, subprojects } from '../src/verify.js';
 import { formatReport, formatAgentFeedback, summarize } from '../src/report.js';
 import {
   isCorrection,
@@ -16,21 +17,25 @@ import {
   findRepeats,
   recordRepeats,
 } from '../src/memory.js';
-import { customCommands, isTrusted, trust } from '../src/trust.js';
+import { customCommands, customEnv, trustedSettings, isTrusted, trust } from '../src/trust.js';
+import { readDecisions } from '../src/state.js';
 
 const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const HELP = `Recy (agentreceipts) - verify what your AI agent claims, and stop it repeating mistakes
 
 Usage:
-  npx @agentreceipts/recy init                      Install the hooks into ./.claude/settings.json
+  npx @agentreceipts/recy init [--force]            Install the hooks into ./.claude/settings.json
+  npx @agentreceipts/recy uninstall                 Remove the hooks from ./.claude/settings.json
   npx @agentreceipts/recy check "<agent message>"   Verify claims in a message (or pipe it via stdin)
   npx @agentreceipts/recy check --transcript <file> Verify the last turn of a Claude Code transcript
+  npx @agentreceipts/recy log                       Show Recy's recent decisions in this project
   npx @agentreceipts/recy remember "<correction>"   Save a correction, e.g. "use pnpm instead of npm"
   npx @agentreceipts/recy memory                    List saved corrections
   npx @agentreceipts/recy forget <id>               Delete a saved correction
-  npx @agentreceipts/recy trust [--yes]             Review and approve custom commands in .receipts.json
-  npx @agentreceipts/recy hook                     Run as a Claude Code hook (reads JSON on stdin)
+  npx @agentreceipts/recy trust [--yes]             Review and approve .receipts.json commands and env
+  npx @agentreceipts/recy hook                      Run as a Claude Code hook (reads JSON on stdin)
 `;
 
 function readStdin() {
@@ -41,10 +46,10 @@ function readStdin() {
   }
 }
 
-function check(text, cwd, commandsRun = null, transcript = {}) {
+function check(text, cwd, commandsRun = null, transcript = {}, hookMode = false) {
   const claims = extractClaims(text);
   const { runs = null, lastEditAt = -1 } = transcript;
-  return verifyClaims(claims, { cwd, commandsRun, runs, lastEditAt, config: loadConfig(cwd) });
+  return verifyClaims(claims, { cwd, commandsRun, runs, lastEditAt, config: loadConfig(cwd), hookMode });
 }
 
 function cmdCheck(args) {
@@ -66,7 +71,8 @@ function cmdCheck(args) {
   process.exit(summarize(results).fail + repeats.length > 0 ? 1 : 0);
 }
 
-// UserPromptSubmit: save corrections and remind the agent of past ones.
+// UserPromptSubmit: save corrections and remind the agent of past ones. Kept tiny: it runs on
+// every message, so it never runs checks or touches the network.
 function onPrompt(input, cwd) {
   const prompt = input.prompt || '';
   if (isCorrection(prompt)) addCorrection(cwd, prompt);
@@ -85,7 +91,7 @@ function onStop(input, cwd) {
   if (!input.transcript_path || !existsSync(input.transcript_path)) return;
   const transcript = readTranscript(input.transcript_path);
   const { finalText, commands, actions } = transcript;
-  const results = check(finalText, cwd, commands, transcript);
+  const results = check(finalText, cwd, commands, transcript, true);
   const repeats = findRepeats(loadMemory(cwd), actions);
   if (results.length === 0 && repeats.length === 0) return;
   recordRepeats(cwd, repeats);
@@ -116,11 +122,37 @@ function cmdHook() {
   process.exit(0);
 }
 
+/* ------------------------------------------------------------------ init / uninstall */
+
+function recyHome() {
+  return process.env.AGENTRECEIPTS_HOME || join(homedir(), '.agentreceipts');
+}
+
+// The hook runs on every prompt and every stop, so it must start fast and work offline.
+// When run through npx, the package lives in a temporary cache: copy this exact version to
+// ~/.agentreceipts/versions/<version>/ and run it from there with node (no npm lookup per message).
+// No `|| npx` fallback: `||` isn't valid in Windows PowerShell 5.1. If the copy is ever deleted,
+// running `init` again restores it. Pinned to the exact version either way.
 function hookCommand() {
-  const script = resolve(dirname(fileURLToPath(import.meta.url)), 'agent-receipts.js');
-  // When run through `npx`, the script lives in a temporary cache, so point the hook at npx instead.
-  // Pin the exact version: an unpinned `npx -y` would silently run whatever is newest on npm.
-  return /[\\/]_npx[\\/]/.test(script) ? `npx -y @agentreceipts/recy@${PKG.version} hook` : `node "${script}" hook`;
+  const script = join(PACKAGE_ROOT, 'bin', 'agent-receipts.js');
+  if (!/[\\/]_npx[\\/]/.test(script)) return `node "${script}" hook`; // a real install or a checkout
+  const dest = join(recyHome(), 'versions', PKG.version);
+  for (const part of ['bin', 'src', 'package.json', 'LICENSE']) {
+    if (existsSync(join(PACKAGE_ROOT, part))) cpSync(join(PACKAGE_ROOT, part), join(dest, part), { recursive: true });
+  }
+  return `node "${join(dest, 'bin', 'agent-receipts.js')}" hook`;
+}
+
+const isOurs = (h) => /agent-?receipts|\brecy\b/.test(h.command || '');
+
+function readSettings(settingsPath) {
+  if (!existsSync(settingsPath)) return {};
+  try {
+    return JSON.parse(readFileSync(settingsPath, 'utf8'));
+  } catch {
+    console.error(`Couldn't parse ${settingsPath}. Fix the JSON and run this again.`);
+    process.exit(1);
+  }
 }
 
 // Keep mistake memory personal by default; a committed memory file can be written by anyone with push access.
@@ -133,69 +165,139 @@ function ignoreMemoryFile(cwd) {
   return true;
 }
 
-function cmdInit() {
-  const cwd = process.cwd();
-  const settingsPath = join(cwd, '.claude', 'settings.json');
-  mkdirSync(dirname(settingsPath), { recursive: true });
-  let settings = {};
-  if (existsSync(settingsPath)) {
-    try {
-      settings = JSON.parse(readFileSync(settingsPath, 'utf8'));
-    } catch {
-      console.error(`Couldn't parse ${settingsPath}. Fix the JSON and run init again.`);
-      process.exit(1);
+// Tests that share one database (or run one worker on purpose) collide with a second run.
+const SHARED_DB_HINT =
+  /DATABASE_URL|prisma|typeorm|sequelize|knex|drizzle|mongoose|testcontainers|--runInBand|-i\b|maxWorkers[:=\s]+1\b|singleFork|singleThread|fileParallelism:\s*false|poolOptions/i;
+
+function sharedDatabaseHints(cwd) {
+  const dirs = ['', ...subprojects(cwd)];
+  const hits = [];
+  for (const d of dirs) {
+    const files = ['package.json', 'vitest.config.ts', 'vitest.config.js', 'vitest.config.mts', 'jest.config.js', 'jest.config.ts', '.env.test'];
+    for (const f of files) {
+      const p = join(cwd, d, f);
+      if (!existsSync(p)) continue;
+      let text = readFileSync(p, 'utf8');
+      if (f === 'package.json') {
+        try {
+          text = JSON.stringify((JSON.parse(text).scripts || {}).test || '');
+        } catch {
+          continue;
+        }
+      }
+      if (SHARED_DB_HINT.test(text)) hits.push(join(d, f).replace(/\\/g, '/'));
     }
   }
+  return hits;
+}
+
+function cmdInit(args) {
+  const cwd = process.cwd();
+  const force = args.includes('--force');
+  const settingsPath = join(cwd, '.claude', 'settings.json');
+  mkdirSync(dirname(settingsPath), { recursive: true });
+  const settings = readSettings(settingsPath);
   const command = hookCommand();
   settings.hooks ??= {};
 
   const changed = [];
   for (const [event, timeout] of [['Stop', 600], ['UserPromptSubmit', 30]]) {
     settings.hooks[event] ??= [];
-    const ours = settings.hooks[event]
-      .flatMap((g) => g.hooks || [])
-      .filter((h) => /agent-?receipts|\brecy\b/.test(h.command || ''));
+    const ours = settings.hooks[event].flatMap((g) => g.hooks || []).filter(isOurs);
     if (ours.length === 0) {
       settings.hooks[event].push({ hooks: [{ type: 'command', command, timeout }] });
       changed.push(`${event} (added)`);
       continue;
     }
-    // Upgrade older installs (e.g. an unpinned `npx -y agentreceipts hook`).
+    // Upgrade older installs (e.g. an unpinned `npx -y agentreceipts hook`), or rewrite with --force.
     for (const h of ours) {
-      if (h.command !== command) {
+      if (h.command !== command || force) {
         h.command = command;
-        changed.push(`${event} (updated)`);
+        h.timeout = timeout;
+        changed.push(`${event} (${force ? 'reinstalled' : 'updated'})`);
       }
     }
   }
 
-  if (ignoreMemoryFile(cwd)) console.log('Added .receipts/ to .gitignore so your mistake memory stays personal.');
-  if (changed.length === 0) {
-    console.log(`Recy hooks are already installed in ${settingsPath}`);
-    return;
+  mkdirSync(join(cwd, '.receipts'), { recursive: true });
+  if (ignoreMemoryFile(cwd)) console.log('Added .receipts/ to .gitignore so Recy\'s memory, logs and cache stay local.');
+  if (changed.length) {
+    writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
+    console.log(`Recy ${PKG.version}: ${changed.join(', ')} in ${settingsPath}`);
+    console.log('Restart Claude Code in this project to activate them.');
+  } else {
+    console.log(`Recy ${PKG.version} hooks are already installed in ${settingsPath} (use --force to reinstall).`);
+  }
+  console.log(`  Stop and UserPromptSubmit run: ${command}`);
+
+  const subs = subprojects(cwd);
+  if (!existsSync(join(cwd, 'package.json')) && subs.length) {
+    console.log(`  Sub-projects found: ${subs.join(', ')}. Claims like "client tests pass" check only that part.`);
+  }
+  const db = sharedDatabaseHints(cwd);
+  if (db.length) {
+    console.log(`\n⚠️  Your tests look like they use a shared database or a single worker (${db.join(', ')}).`);
+    console.log('   Recy waits for other test runs to finish before starting its own, but a separate test database is safer.');
+    console.log('   Add it to .receipts.json and approve it with `npx @agentreceipts/recy trust --yes`:');
+    console.log('     { "env": { "DATABASE_URL": "postgres://localhost/myapp_test_recy" } }');
+  }
+}
+
+function cmdUninstall() {
+  const cwd = process.cwd();
+  const settingsPath = join(cwd, '.claude', 'settings.json');
+  if (!existsSync(settingsPath)) return console.log('No .claude/settings.json here; nothing to remove.');
+  const settings = readSettings(settingsPath);
+  let removed = 0;
+  for (const event of Object.keys(settings.hooks || {})) {
+    settings.hooks[event] = settings.hooks[event]
+      .map((g) => {
+        const before = (g.hooks || []).length;
+        const hooks = (g.hooks || []).filter((h) => !isOurs(h));
+        removed += before - hooks.length;
+        return { ...g, hooks };
+      })
+      .filter((g) => g.hooks.length > 0);
+    if (settings.hooks[event].length === 0) delete settings.hooks[event];
   }
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
-  console.log(`Recy hooks: ${changed.join(', ')} in ${settingsPath}`);
-  console.log('Restart Claude Code in this project to activate them.');
+  console.log(removed ? `Removed ${removed} Recy hook(s) from ${settingsPath}. Restart Claude Code to apply.` : 'No Recy hooks found.');
+  console.log('Your .receipts/ folder (memory, logs) was left in place; delete it if you no longer need it.');
 }
+
+/* ------------------------------------------------------------------ other commands */
 
 function cmdTrust(args) {
   const cwd = process.cwd();
   const config = loadConfig(cwd);
-  if (!config.commands) return console.log('No custom commands in .receipts.json; nothing to approve.');
-  const commands = customCommands(config);
-  if (!commands) {
-    console.error('.receipts.json "commands" must be an object of non-empty strings, e.g. {"tests": "pnpm test"}.');
+  if (!config.commands && !config.env) return console.log('No custom commands or env in .receipts.json; nothing to approve.');
+  const settings = trustedSettings(config);
+  if (!settings) {
+    console.error('.receipts.json "commands" and "env" must be objects of strings, e.g. {"commands": {"tests": "pnpm test"}, "env": {"DATABASE_URL": "..."}}.');
     process.exit(1);
   }
-  if (isTrusted(cwd, commands)) return console.log('These commands are already approved.');
-  console.log('.receipts.json asks to run these commands on your machine when the agent makes a matching claim:');
+  if (isTrusted(cwd, settings)) return console.log('These settings are already approved.');
+  const commands = customCommands(config) || {};
+  const env = customEnv(config) || {};
+  console.log('.receipts.json asks Recy to run these on your machine when the agent makes a matching claim:');
   for (const [kind, cmd] of Object.entries(commands)) console.log(`  ${kind}: ${cmd}`);
+  for (const [k, v] of Object.entries(env)) console.log(`  env ${k}=${v}`);
   if (!args.includes('--yes')) {
     return console.log('\nIf you trust them, run: npx @agentreceipts/recy trust --yes');
   }
-  trust(cwd, commands);
+  trust(cwd, settings);
   console.log('\nApproved. If .receipts.json changes, you will be asked to approve again.');
+}
+
+function cmdLog(args) {
+  const n = Number(args[0]) || 20;
+  const entries = readDecisions(process.cwd(), n);
+  if (!entries.length) return console.log('No decisions logged yet. Recy logs here once its hook has run in this project.');
+  const icon = { pass: '✅', fail: '❌', unverified: '⚠️' };
+  for (const e of entries) {
+    const how = e.reused ? ' (reused agent run)' : e.cached ? ' (cached)' : '';
+    console.log(`${e.at.slice(0, 19).replace('T', ' ')}  ${icon[e.status] || '?'} ${JSON.stringify(e.claim)}${e.command ? `  via ${e.command}` : ''}${how}`);
+  }
 }
 
 function cmdRemember(args) {
@@ -226,6 +328,8 @@ const commands = {
   check: cmdCheck,
   hook: cmdHook,
   init: cmdInit,
+  uninstall: cmdUninstall,
+  log: cmdLog,
   remember: cmdRemember,
   memory: cmdMemory,
   forget: cmdForget,

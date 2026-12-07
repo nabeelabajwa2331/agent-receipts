@@ -1,0 +1,168 @@
+// Behaviour added after real-project reviews: targeted checks, safe runs, readable failures,
+// caching, init/uninstall, and environment settings that need approval.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { extractClaims } from '../src/claims.js';
+import { verifyClaims, excerpt } from '../src/verify.js';
+import { formatReport } from '../src/report.js';
+import { trust } from '../src/trust.js';
+
+const BIN = fileURLToPath(new URL('../bin/agent-receipts.js', import.meta.url));
+let root;
+let home;
+
+before(() => {
+  root = mkdtempSync(join(tmpdir(), 'recy-safety-'));
+  home = join(root, 'home');
+  process.env.AGENTRECEIPTS_HOME = home;
+});
+after(() => rmSync(root, { recursive: true, force: true }));
+
+function project(name, files) {
+  const dir = join(root, name);
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(join(dir, path, '..'), { recursive: true });
+    writeFileSync(join(dir, path), typeof content === 'string' ? content : JSON.stringify(content));
+  }
+  return dir;
+}
+const pkg = (test) => ({ scripts: { test } });
+const PASS = 'node -e "process.exit(0)"';
+const FAIL = 'node -e "process.exit(1)"';
+
+test('"Client tests passed" checks only client/, so a broken server is not pinned on it', () => {
+  const dir = project('mono', { 'client/package.json': pkg(PASS), 'server/package.json': pkg(FAIL) });
+  const claims = extractClaims('Client tests passed: 3 files, 55 tests.');
+  assert.equal(claims[0].target, 'client');
+  const [r] = verifyClaims(claims, { cwd: dir, config: {} });
+  assert.equal(r.status, 'pass');
+  assert.match(r.command, /client/);
+  assert.doesNotMatch(r.command, /server/);
+});
+
+test('"I can\'t say whether the server tests pass" is not a claim', () => {
+  assert.deepEqual(extractClaims("I can't say whether the server tests pass."), []);
+});
+
+test('failure report: exit code, summary line, real error, and a saved full log', () => {
+  const script = "console.log('Test Files  1 failed | 2 passed (3)'); console.error('AssertionError: expected 200 to be 401'); for (let i = 0; i < 30; i++) console.error('  ' + (60 + i) + '| data: { orderNumber: 1 }'); process.exit(3)";
+  const dir = project('report', { 'package.json': pkg(`node -e "${script}"`) });
+  const [r] = verifyClaims(extractClaims('All tests pass.'), { cwd: dir, config: {} });
+  assert.equal(r.status, 'fail');
+  assert.match(r.detail, /exit code 3/);
+  assert.match(r.detail, /Test Files {2}1 failed/);
+  assert.match(r.detail, /expected 200 to be 401/);
+  assert.doesNotMatch(r.detail, /\d+\| data:/); // no source-code frames
+  const log = r.detail.match(/Full log: (.+)$/m)[1];
+  assert.ok(existsSync(log), 'full log is saved');
+  assert.match(readFileSync(log, 'utf8'), /orderNumber/);
+});
+
+test('excerpt drops code frames and keeps the summary', () => {
+  const out = ['FAIL src/order.test.ts > creates order', '  64| const x = 1', '> 65| data: { orderNumber: 1 }', '    |   ^',
+    ...Array.from({ length: 25 }, (_, i) => `    at fn${i} (file.js:${i})`), 'Tests  1 failed | 54 passed (55)'].join('\n');
+  const e = excerpt(out);
+  assert.match(e, /Tests {2}1 failed/);
+  assert.match(e, /FAIL src\/order.test.ts/);
+  assert.doesNotMatch(e, /65\| data/);
+});
+
+test('an environmental failure (e.g. DB locked) is retried once before blaming the agent', () => {
+  const counter = join(root, 'flaky-count');
+  const script = `const fs=require('fs');const f=${JSON.stringify(counter)};const n=fs.existsSync(f)?+fs.readFileSync(f,'utf8'):0;fs.writeFileSync(f,String(n+1));if(n===0){console.error('Error: SQLITE_BUSY: database is locked');process.exit(1)}`;
+  const dir = project('flaky', { 'package.json': pkg(`node -e "${script.replace(/"/g, '\\"')}"`) });
+  const [r] = verifyClaims(extractClaims('All tests pass.'), { cwd: dir, config: {} });
+  assert.equal(r.status, 'pass');
+  assert.match(r.detail, /flaky/);
+});
+
+test('a real failure is not retried', () => {
+  const counter = join(root, 'real-count');
+  const script = `const fs=require('fs');const f=${JSON.stringify(counter)};fs.appendFileSync(f,'x');process.exit(1)`;
+  const dir = project('realfail', { 'package.json': pkg(`node -e "${script.replace(/"/g, '\\"')}"`) });
+  const [r] = verifyClaims(extractClaims('All tests pass.'), { cwd: dir, config: {} });
+  assert.equal(r.status, 'fail');
+  assert.equal(readFileSync(counter, 'utf8'), 'x');
+});
+
+test('same code as the last check: the earlier result is reused instead of re-running', () => {
+  const counter = join(root, 'cache-count');
+  const script = `require('fs').appendFileSync(${JSON.stringify(counter)},'x')`;
+  const dir = project('cache', { 'package.json': pkg(`node -e "${script.replace(/"/g, '\\"')}"`), '.gitignore': '.receipts/\n' });
+  spawnSync('git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -q -m init', { cwd: dir, shell: true });
+  mkdirSync(join(dir, '.receipts'));
+  const run = () => verifyClaims(extractClaims('All tests pass.'), { cwd: dir, config: {}, hookMode: true })[0];
+  assert.equal(run().status, 'pass');
+  const second = run();
+  assert.equal(second.cached, true);
+  assert.equal(readFileSync(counter, 'utf8'), 'x', 'second check did not run the tests');
+  writeFileSync(join(dir, 'new.js'), 'changed');
+  assert.notEqual(run().cached, true);
+  assert.equal(readFileSync(counter, 'utf8'), 'xx', 'a code change triggers a fresh run');
+  assert.match(readFileSync(join(dir, '.receipts', 'log.jsonl'), 'utf8'), /"cached":true/);
+});
+
+test('does not start a second test run while another one is going', async () => {
+  const dir = project('busy', { 'package.json': pkg(PASS) });
+  // A long-running process that looks like a test runner, working in this project.
+  const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)', 'vitest'], { cwd: dir, stdio: 'ignore' });
+  await new Promise((r) => setTimeout(r, 500));
+  try {
+    const [r] = verifyClaims(extractClaims('All tests pass.'), {
+      cwd: dir, config: { waitForOtherRunsSeconds: 1 }, hookMode: true, persist: false,
+    });
+    assert.equal(r.status, 'unverified');
+    assert.match(r.detail, /Another test run is still going/);
+  } finally {
+    other.kill();
+  }
+});
+
+test('env settings in .receipts.json need approval, then apply to Recy\'s runs', () => {
+  const dir = project('env', { 'package.json': pkg(`node -e "process.exit(process.env.RECY_DB === 'test_recy' ? 0 : 1)"`) });
+  const config = { env: { RECY_DB: 'test_recy' } };
+  const [unapproved] = verifyClaims(extractClaims('All tests pass.'), { cwd: dir, config });
+  assert.equal(unapproved.status, 'unverified');
+  assert.match(unapproved.detail, /environment variables you haven't approved/);
+  trust(dir, { commands: {}, env: config.env });
+  const [approved] = verifyClaims(extractClaims('All tests pass.'), { cwd: dir, config });
+  assert.equal(approved.status, 'pass');
+});
+
+test('"said this without running a check" only appears on claims that did not hold up', () => {
+  const claim = { kind: 'tests', quote: 'tests pass' };
+  assert.doesNotMatch(formatReport([{ claim, status: 'pass', detail: 'ok', ranIt: false }]), /without running/);
+  assert.match(formatReport([{ claim, status: 'fail', detail: 'no', ranIt: false }]), /without running a check/);
+});
+
+test('init shows what it installed, warns about shared test databases; uninstall removes it', () => {
+  const dir = project('initproj', { 'package.json': pkg('jest --runInBand') });
+  const env = { ...process.env, AGENTRECEIPTS_HOME: home };
+  const run = (...a) => spawnSync(process.execPath, [BIN, ...a], { cwd: dir, encoding: 'utf8', env }).stdout;
+  const first = run('init');
+  assert.match(first, /Stop \(added\)/);
+  assert.match(first, /shared database/);
+  assert.match(run('init'), /already installed[\s\S]*Stop and UserPromptSubmit run: node/);
+  assert.match(run('init', '--force'), /reinstalled/);
+  assert.match(run('uninstall'), /Removed 2 Recy hook/);
+  const settings = JSON.parse(readFileSync(join(dir, '.claude', 'settings.json'), 'utf8'));
+  assert.deepEqual(settings.hooks, {});
+});
+
+test('"All tests pass" checks every part, even ones without changes; plain "tests pass" only changed parts', () => {
+  const dir = project('whole', { 'client/package.json': pkg(PASS), 'server/package.json': pkg(FAIL) });
+  spawnSync('git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -q -m init', { cwd: dir, shell: true });
+  writeFileSync(join(dir, 'client', 'x.js'), 'changed');
+  const [all] = verifyClaims(extractClaims('All tests pass.'), { cwd: dir, config: {} });
+  assert.equal(all.status, 'fail');
+  assert.match(all.command, /server/);
+  const [plain] = verifyClaims(extractClaims('Tests pass now.'), { cwd: dir, config: {} });
+  assert.equal(plain.status, 'pass');
+  assert.match(plain.detail, /skipped server/);
+  assert.equal(extractClaims('Client tests passed.')[0].quote, 'Client tests passed');
+});

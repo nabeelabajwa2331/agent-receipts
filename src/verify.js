@@ -1,9 +1,21 @@
 // Verifies claims by actually running the project's commands and checking files.
+//
+// How a "tests/build/lint/types" claim is checked, cheapest and safest first:
+//   1. Which command?  The part of the project the claim names ("client tests") or, in a repo with
+//      sub-projects, the parts that changed. Custom commands come from .receipts.json (approved).
+//   2. Reuse the agent's own run if it ran that exact check after its last edit and it passed.
+//   3. Reuse Recy's own earlier result if the code hasn't changed since (same git snapshot).
+//   4. Don't start a second test run while another one is still going (shared databases, ports).
+//   5. Run it. If the failure looks environmental (DB locked, port in use...) or the command is known
+//      to be flaky, run it once more before blaming the agent.
+//   6. Report the summary line and real errors, the exit code, and where the full log is saved.
 
 import { existsSync, readFileSync, statSync, realpathSync, readdirSync } from 'node:fs';
-import { join, resolve, relative, isAbsolute, sep } from 'node:path';
+import { join, resolve, relative, isAbsolute, sep, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { customCommands, isTrusted } from './trust.js';
+import { createHash } from 'node:crypto';
+import { customCommands, customEnv, isTrusted, trustedSettings } from './trust.js';
+import { canPersist, loadState, saveState, writeLog, logDecision } from './state.js';
 
 const RAN_HINTS = {
   tests: /\b(test|jest|vitest|mocha|pytest|ava|tap)\b/i,
@@ -14,6 +26,7 @@ const RAN_HINTS = {
 
 // The Stop hook is installed with a 600s timeout; stay safely under it.
 export const DEFAULT_TOTAL_SECONDS = 540;
+const CACHE_HOURS = 12;
 
 function readJson(path) {
   try {
@@ -27,6 +40,8 @@ export function loadConfig(cwd) {
   const config = readJson(join(cwd, '.receipts.json'));
   return config && typeof config === 'object' && !Array.isArray(config) ? config : {};
 }
+
+/* ------------------------------------------------------------------ which command */
 
 const TYPE_SCRIPTS = ['typecheck', 'type-check', 'types', 'tsc'];
 
@@ -58,29 +73,8 @@ function folderCommands(cwd, dir) {
   return { cmds, parts };
 }
 
-// Paths with uncommitted changes (relative, forward slashes), or null if this isn't a git repo.
-function changedPaths(cwd) {
-  const r = spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd, encoding: 'utf8' });
-  if (r.status !== 0) return null;
-  return r.stdout
-    .split('\n')
-    .filter((l) => l.trim())
-    .map((l) => l.slice(3).split(' -> ').pop().replace(/^"|"$/g, '').replace(/\\/g, '/'));
-}
-
-const normDir = (d) => d.replace(/\\/g, '/').replace(/^\.\/?/, '').replace(/\/+$/, '');
-// "npm test", "npm run --silent test", "pnpm test", "cd server && npm test", "npm --prefix server run test".
-// Extra arguments (e.g. `npm test -- -t login`) mean a partial run, so they don't match.
-const SCRIPT_RUN =
-  /^(?:cd\s+"?([^"&;|]+?)"?\s*&&\s*)?(?:npm|pnpm|yarn|bun)\s+(?:(?:--prefix|--dir|-C|--cwd)\s+"?([^"\s]+)"?\s+)?(?:run(?:-script)?\s+)?(?:--silent\s+|-s\s+)?([\w:.-]+)\s*$/i;
-
-export function parseScriptRun(command) {
-  const m = SCRIPT_RUN.exec(command.trim());
-  return m ? { dir: normDir(m[1] || m[2] || ''), script: m[3] } : null;
-}
-
-// Sub-projects in a repo without a root package.json: server/, client/, packages/*, apps/*.
-function subprojects(cwd) {
+// Sub-projects in a repo: server/, client/, packages/*, apps/*, services/*.
+export function subprojects(cwd) {
   const list = (dir) => {
     try {
       return readdirSync(join(cwd, dir), { withFileTypes: true })
@@ -97,19 +91,56 @@ function subprojects(cwd) {
   );
 }
 
-// Figure out which command verifies each kind of claim in this project.
-// `extra` holds approved custom commands from .receipts.json.
-// If the root has no command for a kind, run that kind in every sub-project that has one
-// (all must pass), so monorepos with server/ and client/ folders are checked too.
-// When only some sub-projects have changes, only those are checked (unrelated failures elsewhere
-// shouldn't block the agent); `scope` records what was checked and skipped.
-export function detectPlan(cwd, extra = {}) {
+// Names a claim might use for a sub-project: its folder ("client") and package name ("@acme/web" -> "web").
+function subprojectNames(cwd, dir) {
+  const names = [basename(dir).toLowerCase()];
+  const pkg = readJson(join(cwd, dir, 'package.json'));
+  if (pkg && typeof pkg.name === 'string') names.push(pkg.name.toLowerCase(), pkg.name.toLowerCase().split('/').pop());
+  return names;
+}
+
+// Paths with uncommitted changes (relative, forward slashes), or null if this isn't a git repo.
+function changedPaths(cwd) {
+  const r = spawnSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd, encoding: 'utf8' });
+  if (r.status !== 0) return null;
+  return r.stdout
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => l.slice(3).split(' -> ').pop().replace(/^"|"$/g, '').replace(/\\/g, '/'));
+}
+
+function combine(cwd, dirs) {
+  const cmds = {};
+  const parts = {};
+  const subs = dirs.map((d) => folderCommands(cwd, d));
+  for (const kind of ['tests', 'build', 'lint', 'types']) {
+    const found = subs.filter((s) => s.cmds[kind]);
+    if (!found.length) continue;
+    cmds[kind] = found.map((s) => s.cmds[kind]).join(' && ');
+    parts[kind] = found.every((s) => s.parts[kind]) ? found.flatMap((s) => s.parts[kind]) : undefined;
+  }
+  return { cmds, parts };
+}
+
+// Which command checks each kind of claim. `extra` holds approved custom commands.
+// - `target` ("client") picks that sub-project only, when the claim named one.
+// - Otherwise the root's commands; if the root has none, the sub-projects with changes
+//   (all of them if nothing changed), so unrelated failures elsewhere don't block the agent.
+export function detectPlan(cwd, extra = {}, { target, whole = false } = {}) {
+  const scope = { checked: [], skipped: [], target: null };
+  if (target) {
+    const dir = subprojects(cwd).find((d) => subprojectNames(cwd, d).includes(target.toLowerCase()));
+    if (dir) {
+      const { cmds, parts } = folderCommands(cwd, dir);
+      scope.target = dir;
+      return { cmds: { ...cmds }, parts, scope };
+    }
+  }
   const { cmds, parts } = folderCommands(cwd, '');
-  const scope = { checked: [], skipped: [] };
   const missing = ['tests', 'build', 'lint', 'types'].filter((k) => !cmds[k] && !extra[k]);
   if (missing.length) {
     let dirs = subprojects(cwd);
-    const changed = changedPaths(cwd);
+    const changed = whole ? null : changedPaths(cwd); // "all tests pass" means every part
     if (changed) {
       const touched = dirs.filter((d) => changed.some((p) => p === d || p.startsWith(`${d}/`)));
       if (touched.length) {
@@ -118,12 +149,11 @@ export function detectPlan(cwd, extra = {}) {
       }
     }
     scope.checked = dirs;
-    const subs = dirs.map((d) => folderCommands(cwd, d));
+    const sub = combine(cwd, dirs);
     for (const kind of missing) {
-      const found = subs.filter((s) => s.cmds[kind]);
-      if (!found.length) continue;
-      cmds[kind] = found.map((s) => s.cmds[kind]).join(' && ');
-      parts[kind] = found.every((s) => s.parts[kind]) ? found.flatMap((s) => s.parts[kind]) : undefined;
+      if (!sub.cmds[kind]) continue;
+      cmds[kind] = sub.cmds[kind];
+      parts[kind] = sub.parts[kind];
     }
   }
   for (const kind of Object.keys(extra)) delete parts[kind];
@@ -134,27 +164,139 @@ export function detectCommands(cwd, extra = {}) {
   return detectPlan(cwd, extra).cmds;
 }
 
-const STACK_FRAME = /^\s+at\s/;
-const ERROR_LINE = /error|fail|expected|assert|✗|✕|×|traceback|panic|exception/i;
+/* ------------------------------------------------------------------ reusing runs */
 
-// Keep the part of a failed command's output that explains the failure. A plain tail is often
-// nothing but stack frames (e.g. Node's `at Module.load ...`), which tells the agent nothing.
-export function excerpt(text, max = 15) {
-  const all = text.trim().split(/\r?\n/);
-  if (all.length <= max) return all.join('\n');
-  const lines = all.filter((l) => !STACK_FRAME.test(l));
-  const errors = lines.filter((l) => ERROR_LINE.test(l)).slice(0, max - 5);
-  return [...new Set([...errors, ...lines.slice(-5)])].join('\n');
+const normDir = (d) => d.replace(/\\/g, '/').replace(/^\.\/?/, '').replace(/\/+$/, '');
+// "npm test", "npm run --silent test", "pnpm test", "cd server && npm test", "npm --prefix server run test".
+// Extra arguments (e.g. `npm test -- -t login`) mean a partial run, so they don't match.
+const SCRIPT_RUN =
+  /^(?:cd\s+"?([^"&;|]+?)"?\s*&&\s*)?(?:npm|pnpm|yarn|bun)\s+(?:(?:--prefix|--dir|-C|--cwd)\s+"?([^"\s]+)"?\s+)?(?:run(?:-script)?\s+)?(?:--silent\s+|-s\s+)?([\w:.-]+)\s*$/i;
+
+export function parseScriptRun(command) {
+  const m = SCRIPT_RUN.exec(command.trim());
+  return m ? { dir: normDir(m[1] || m[2] || ''), script: m[3] } : null;
 }
 
-export function runCommand(cmd, cwd, timeoutMs = 300000) {
-  const r = spawnSync(cmd, { cwd, shell: true, encoding: 'utf8', timeout: timeoutMs });
+// A snapshot id of the code: HEAD + uncommitted changes + untracked files (respecting .gitignore),
+// plus .receipts.json. Same id => same code => an earlier result still holds.
+function snapshotKey(cwd) {
+  const git = (args) => spawnSync('git', args, { cwd, encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 });
+  const head = git(['rev-parse', 'HEAD']);
+  const diff = git(['diff', 'HEAD', '--binary']);
+  const untracked = git(['ls-files', '--others', '--exclude-standard', '-z']);
+  if (untracked.status !== 0) return null;
+  const h = createHash('sha256');
+  h.update(head.status === 0 ? head.stdout : Buffer.from('no-head'));
+  h.update(diff.status === 0 ? diff.stdout : git(['diff', '--binary']).stdout || Buffer.alloc(0));
+  for (const f of untracked.stdout.toString('utf8').split('\0').filter(Boolean).sort()) {
+    h.update(`\0${f}\0`);
+    try {
+      h.update(readFileSync(join(cwd, f)));
+    } catch {
+      /* unreadable: the path alone still counts */
+    }
+  }
+  try {
+    h.update(readFileSync(join(cwd, '.receipts.json')));
+  } catch {
+    /* no config */
+  }
+  return h.digest('hex');
+}
+
+/* ------------------------------------------------------------------ running safely */
+
+// Failures that usually come from the environment, not the code: worth one retry.
+const ENV_FAILURE =
+  /\b(?:ECONNREFUSED|ECONNRESET|EADDRINUSE|ETIMEDOUT|EBUSY|SQLITE_BUSY|database is locked|deadlock|lock wait timeout|could not obtain lock|too many (?:connections|clients)|connection (?:refused|terminated|reset)|socket hang up|address already in use|port \d+ is (?:already )?in use|Test timed out|timed? ?out after)\b/i;
+
+const TEST_PROCESS =
+  /\b(?:vitest|jest|mocha|pytest|ava|playwright\s+test|cypress\s+run)\b|(?:^|[\\/\s"])(?:npm|pnpm|yarn|bun)(?:\.cmd|\.js)?"?\s+(?:run\s+)?(?:--silent\s+)?test\b/i;
+
+function processTable() {
+  const r =
+    process.platform === 'win32'
+      ? spawnSync(
+          'powershell',
+          ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.CommandLine)" }'],
+          { encoding: 'utf8', timeout: 20000, windowsHide: true }
+        )
+      : spawnSync('ps', ['-Ao', 'pid=,ppid=,args='], { encoding: 'utf8', timeout: 10000 });
+  if (r.status !== 0 || !r.stdout) return null;
+  return r.stdout
+    .split('\n')
+    .map((l) => (process.platform === 'win32' ? l.split('\t') : l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)?.slice(1)))
+    .filter((p) => p && p.length >= 3)
+    .map(([pid, ppid, cmd]) => ({ pid: Number(pid), ppid: Number(ppid), cmd: (cmd || '').trim() }));
+}
+
+// Another test run in progress (not Recy itself or anything that launched it).
+function otherTestRun(cwd) {
+  const table = processTable();
+  if (!table) return null;
+  const byPid = new Map(table.map((p) => [p.pid, p]));
+  const ancestors = new Set();
+  for (let p = byPid.get(process.pid); p && !ancestors.has(p.pid); p = byPid.get(p.ppid)) ancestors.add(p.pid);
+  ancestors.add(process.pid);
+  const candidates = table.filter((p) => !ancestors.has(p.pid) && TEST_PROCESS.test(p.cmd) && !/agent-receipts|\brecy\b/i.test(p.cmd));
+  // On Linux we can see each process's folder: only count runs inside this project.
+  const here = resolve(cwd);
+  return (
+    candidates.find((p) => {
+      if (process.platform !== 'linux') return true;
+      try {
+        return realpathSync(`/proc/${p.pid}/cwd`).startsWith(here);
+      } catch {
+        return true;
+      }
+    }) || null
+  );
+}
+
+function sleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+export function runCommand(cmd, cwd, timeoutMs = 300000, env = {}) {
+  const started = Date.now();
+  const r = spawnSync(cmd, {
+    cwd,
+    shell: true,
+    encoding: 'utf8',
+    timeout: timeoutMs,
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, ...env },
+    windowsHide: true,
+  });
   const output = `${r.stdout || ''}${r.stderr || ''}`;
   if (r.error && r.error.code === 'ETIMEDOUT') {
-    return { ok: false, output: `Timed out after ${Math.round(timeoutMs / 1000)}s` };
+    return { ok: false, exitCode: null, output: `Timed out after ${Math.round(timeoutMs / 1000)}s`, ms: Date.now() - started, timedOut: true };
   }
-  return { ok: r.status === 0, output: excerpt(output) };
+  return { ok: r.status === 0, exitCode: r.status, output, ms: Date.now() - started };
 }
+
+/* ------------------------------------------------------------------ readable failures */
+
+const STACK_FRAME = /^\s+at\s/;
+const CODE_FRAME = /^\s*(?:>\s*)?\d+\s*\||^\s*\|\s|^\s*\^+\s*$/; // "  65| data: {...}", " | ^"
+const SUMMARY_LINE =
+  /^\s*(?:Tests?(?: Files| Suites)?:?\s+.*\b(?:passed|failed|total)\b|.*\b\d+\s+(?:passed|failed|passing|failing)\b|=+ .*(?:passed|failed).* =+$|FAILED|Ran \d+ tests?)/i;
+const ERROR_LINE = /error|fail|expected|assert|✗|✕|×|traceback|panic|exception|received/i;
+
+// Keep the part of a failed command's output that explains the failure: the summary line(s) and
+// the real error lines, never stack or source frames (e.g. `at Module.load` or `65| data: {`).
+export function excerpt(text, max = 20) {
+  const all = text.trim().split(/\r?\n/);
+  if (all.length <= max) return all.join('\n');
+  const lines = all.filter((l) => !STACK_FRAME.test(l) && !CODE_FRAME.test(l) && l.trim());
+  const summary = lines.filter((l) => SUMMARY_LINE.test(l)).slice(-3);
+  const errors = lines.filter((l) => ERROR_LINE.test(l) && !summary.includes(l)).slice(0, max - summary.length - 3);
+  const picked = [...new Set([...summary, ...errors])];
+  if (picked.length < 3) picked.push(...lines.slice(-5));
+  return [...new Set(picked)].slice(0, max).join('\n');
+}
+
+/* ------------------------------------------------------------------ files */
 
 function isInside(parent, child) {
   const rel = relative(parent, child);
@@ -197,25 +339,42 @@ function verifyFile(claim, cwd) {
     : { status: 'fail', detail: `\`${claim.file}\` exists but git shows no changes to it.` };
 }
 
-// `commandsRun` is the list of commands from the agent's transcript, or null when there is no
-// transcript (a manual `check`); then we can't say whether the agent ran anything.
-// `runs` (from the transcript) are commands with their real outcome; `lastEditAt` is when the
-// agent last changed files. A passing run after the last edit can be reused instead of re-run.
-export function verifyClaims(claims, { cwd, commandsRun = null, runs = null, lastEditAt = -1, config = {}, now = Date.now }) {
-  const custom = customCommands(config);
-  const approved = custom && isTrusted(cwd, custom) ? custom : {};
-  const plan = detectPlan(cwd, approved);
-  const commands = plan.cmds;
-  const fresh = (runs || []).filter((r) => r.ok && r.at > lastEditAt);
-  const scopeNote = plan.scope.skipped.length
-    ? `\n(Checked ${plan.scope.checked.join(', ')}, the only part${plan.scope.checked.length > 1 ? 's' : ''} with changes; skipped ${plan.scope.skipped.join(', ')}.)`
-    : '';
+/* ------------------------------------------------------------------ main */
 
-  // A passing run by the agent, after its last edit, that covers this check.
-  function reusable(kind, scoped) {
+// Options:
+//   commandsRun  commands from the agent's transcript, or null with no transcript (manual `check`).
+//   runs         transcript commands with their real outcome; lastEditAt = when files last changed.
+//   hookMode     running as the Claude Code hook: check for other test runs, cache, log decisions.
+export function verifyClaims(
+  claims,
+  { cwd, commandsRun = null, runs = null, lastEditAt = -1, config = {}, now = Date.now, hookMode = false, persist }
+) {
+  const settings = trustedSettings(config);
+  const approved = settings && isTrusted(cwd, settings);
+  const custom = customCommands(config);
+  const approvedCmds = approved && custom ? custom : {};
+  const env = approved ? customEnv(config) || {} : {};
+  const timeoutMs = (Number(config.timeoutSeconds) || 300) * 1000;
+  const deadline = now() + (Number(config.totalTimeoutSeconds) || DEFAULT_TOTAL_SECONDS) * 1000;
+  const waitMs = (config.waitForOtherRunsSeconds ?? 90) * 1000;
+  const save = persist ?? (hookMode && canPersist(cwd));
+  const state = save ? loadState(cwd) : { results: {}, flaky: {} };
+  const fresh = (runs || []).filter((r) => r.ok && r.at > lastEditAt);
+  const plans = new Map();
+  const planFor = (target, whole) => {
+    const key = `${target || ''}|${whole ? 'all' : ''}`;
+    if (!plans.has(key)) plans.set(key, detectPlan(cwd, approvedCmds, { target, whole }));
+    return plans.get(key);
+  };
+  let snapshot;
+  const snap = () => (snapshot === undefined ? (snapshot = snapshotKey(cwd)) : snapshot);
+  const session = {}; // results of commands run during this check
+
+  function reusable(plan, kind, scoped) {
     if (!fresh.length) return null;
-    if (scoped) return fresh.findLast((r) => RAN_HINTS[kind].test(r.command)) || null;
-    const exact = fresh.findLast((r) => r.command.trim() === commands[kind]);
+    if (scoped && !plan.scope.target) return fresh.findLast((r) => RAN_HINTS[kind].test(r.command)) || null;
+    const cmd = plan.cmds[kind];
+    const exact = fresh.findLast((r) => r.command.trim() === cmd);
     if (exact) return exact;
     const parts = plan.parts[kind];
     if (!parts) return null;
@@ -223,72 +382,117 @@ export function verifyClaims(claims, { cwd, commandsRun = null, runs = null, las
     const hits = parts.map((part) => parsed.findLast((x) => x.p.dir === part.dir && x.p.script === part.script));
     return hits.every(Boolean) ? hits[hits.length - 1].r : null;
   }
-  const timeoutMs = (Number(config.timeoutSeconds) || 300) * 1000;
-  const deadline = now() + (Number(config.totalTimeoutSeconds) || DEFAULT_TOTAL_SECONDS) * 1000;
-  const cache = {};
 
-  return claims.map((claim) => {
+  // Run a command once per check, with the safety steps above. Returns a result record.
+  function execute(kind, cmd) {
+    if (session[cmd]) return session[cmd];
+    const key = save && snap();
+    const cached = key && state.results[cmd];
+    if (cached && cached.key === key && Date.now() - Date.parse(cached.at) < CACHE_HOURS * 3600e3) {
+      return (session[cmd] = { ...cached, cached: true });
+    }
+    if (hookMode && kind === 'tests' && waitMs > 0) {
+      let other = otherTestRun(cwd);
+      const until = Math.min(deadline - 5000, now() + waitMs);
+      while (other && now() < until) {
+        sleep(3000);
+        other = otherTestRun(cwd);
+      }
+      if (other) {
+        return (session[cmd] = {
+          busy: true,
+          detail: `Another test run is still going (\`${other.cmd.slice(0, 80)}\`, pid ${other.pid}), so Recy didn't start a second one: runs that share a database or port can fail for reasons that have nothing to do with the code.`,
+        });
+      }
+    }
+    const remaining = deadline - now();
+    if (remaining < 1000) return (session[cmd] = { skipped: true });
+    let r = runCommand(cmd, cwd, Math.min(timeoutMs, remaining), env);
+    let retried = false;
+    let flakyNote = '';
+    if (!r.ok && !r.timedOut && (ENV_FAILURE.test(r.output) || state.flaky[cmd]) && deadline - now() > 1000) {
+      const second = runCommand(cmd, cwd, Math.min(timeoutMs, deadline - now()), env);
+      retried = true;
+      if (second.ok) {
+        state.flaky[cmd] = (state.flaky[cmd] || 0) + 1;
+        flakyNote = ' It failed once and passed on a second try, so it looks flaky; Recy will keep retrying it.';
+      }
+      r = second;
+    }
+    const log = r.ok ? null : writeLog(cwd, save, kind, cmd, r.exitCode, r.output);
+    const record = {
+      ok: r.ok,
+      exitCode: r.exitCode,
+      excerpt: r.ok ? '' : excerpt(r.output),
+      log,
+      retried,
+      flakyNote,
+      ms: r.ms,
+      key: key || null,
+      at: new Date().toISOString(),
+    };
+    // Cache real results only: an environmental failure may not happen next time.
+    if (key && (r.ok || !ENV_FAILURE.test(r.output))) state.results[cmd] = record;
+    return (session[cmd] = record);
+  }
+
+  const results = claims.map((claim) => {
     if (claim.kind === 'file') return { claim, ...verifyFile(claim, cwd) };
 
     const ranIt = commandsRun ? commandsRun.some((c) => RAN_HINTS[claim.kind].test(c)) : undefined;
-    if (custom && custom[claim.kind] && !approved[claim.kind]) {
+    if (settings && !approved && (custom?.[claim.kind] || customEnv(config))) {
       return {
         claim,
         status: 'unverified',
-        detail: `.receipts.json sets a custom ${claim.kind} command you haven't approved. Run \`npx @agentreceipts/recy trust\` to review it.`,
+        detail: `.receipts.json sets custom ${custom?.[claim.kind] ? `${claim.kind} command` : 'environment variables'} you haven't approved. Run \`npx @agentreceipts/recy trust\` to review it.`,
         ranIt,
       };
     }
-    const cmd = commands[claim.kind];
+    const plan = planFor(claim.whole ? null : claim.target, claim.whole);
+    const cmd = plan.cmds[claim.kind];
+    const where = plan.scope.target ? ` in ${plan.scope.target}/` : '';
     if (!cmd) {
-      return {
-        claim,
-        status: 'unverified',
-        detail: `No ${claim.kind} command found. Add one to .receipts.json.`,
-        ranIt,
-      };
+      return { claim, status: 'unverified', detail: `No ${claim.kind} command found${where}. Add one to .receipts.json.`, ranIt };
     }
-    const reused = reusable(claim.kind, claim.scoped);
+    const scopeNote = plan.scope.skipped.length
+      ? `\n(Checked ${plan.scope.checked.join(', ')}, the only part${plan.scope.checked.length > 1 ? 's' : ''} with changes; skipped ${plan.scope.skipped.join(', ')}.)`
+      : '';
+    const scoped = claim.scoped && !plan.scope.target;
+
+    const reused = reusable(plan, claim.kind, scoped);
     if (reused) {
       return {
-        claim,
-        command: reused.command,
-        ranIt,
-        reused: true,
-        status: 'pass',
+        claim, command: reused.command, ranIt, reused: true, status: 'pass',
         detail: `The agent ran \`${reused.command}\` after its last edit and it passed, so Recy reused that result.`,
       };
     }
-    if (!cache[cmd]) {
-      const remaining = deadline - now();
-      if (remaining < 1000) {
-        return {
-          claim,
-          command: cmd,
-          status: 'unverified',
-          detail: `Skipped \`${cmd}\`: the time limit for all checks ran out.`,
-          ranIt,
-        };
-      }
-      cache[cmd] = runCommand(cmd, cwd, Math.min(timeoutMs, remaining));
+
+    const r = execute(claim.kind, cmd);
+    if (r.busy) return { claim, command: cmd, ranIt, status: 'unverified', detail: r.detail };
+    if (r.skipped) return { claim, command: cmd, ranIt, status: 'unverified', detail: `Skipped \`${cmd}\`: the time limit for all checks ran out.` };
+    const how = r.cached ? ' (same code as Recy\'s last check, so the earlier result was reused)' : '';
+    if (r.ok) {
+      return { claim, command: cmd, ranIt, cached: r.cached, status: 'pass', detail: `\`${cmd}\` succeeded${how}.${r.flakyNote || ''}${scopeNote}` };
     }
-    const { ok, output } = cache[cmd];
-    if (!ok && claim.scoped) {
+    const failure = `\`${cmd}\` failed (exit code ${r.exitCode ?? 'timeout'})${how}${r.retried ? ', also on a second try' : ''}:\n${r.excerpt}${r.log ? `\nFull log: ${r.log}` : ''}`;
+    if (scoped) {
       // "The new parser tests pass" + a failing full suite: the failures may be unrelated.
       return {
-        claim,
-        command: cmd,
-        ranIt,
-        status: 'unverified',
-        detail: `The claim is about specific tests, and the full run (\`${cmd}\`) has failures that may be unrelated, so Recy isn't calling it false:\n${output}${scopeNote}`,
+        claim, command: cmd, ranIt, status: 'unverified',
+        detail: `The claim is about specific tests, and the full run has failures that may be unrelated, so Recy isn't calling it false. ${failure}${scopeNote}`,
       };
     }
-    return {
-      claim,
-      command: cmd,
-      ranIt,
-      status: ok ? 'pass' : 'fail',
-      detail: (ok ? `\`${cmd}\` succeeded.` : `\`${cmd}\` failed:\n${output}`) + scopeNote,
-    };
+    return { claim, command: cmd, ranIt, cached: r.cached, status: 'fail', detail: failure + scopeNote };
   });
+
+  if (save) {
+    saveState(cwd, state);
+    for (const r of results) {
+      logDecision(cwd, {
+        claim: r.claim.quote, kind: r.claim.kind, status: r.status, command: r.command,
+        reused: r.reused || undefined, cached: r.cached || undefined,
+      });
+    }
+  }
+  return results;
 }
