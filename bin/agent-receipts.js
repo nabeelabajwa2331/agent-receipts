@@ -48,8 +48,8 @@ function readStdin() {
 
 function check(text, cwd, commandsRun = null, transcript = {}, hookMode = false) {
   const claims = extractClaims(text);
-  const { runs = null, lastEditAt = -1 } = transcript;
-  return verifyClaims(claims, { cwd, commandsRun, runs, lastEditAt, config: loadConfig(cwd), hookMode });
+  const { runs = null, lastEditAt = -1, turnStartedAt = null } = transcript;
+  return verifyClaims(claims, { cwd, commandsRun, runs, lastEditAt, since: turnStartedAt, config: loadConfig(cwd), hookMode });
 }
 
 function cmdCheck(args) {
@@ -191,6 +191,25 @@ function sharedDatabaseHints(cwd) {
   return hits;
 }
 
+// The database variable the tests actually read (TEST_DATABASE_URL, DATABASE_URL, DB_URL...),
+// so the tip names the right one. Prefers names with TEST in them.
+function databaseVarName(cwd) {
+  const names = new Set();
+  const files = ['.env.test', '.env.test.local', '.env', '.env.example', 'vitest.config.ts', 'vitest.config.js', 'vitest.config.mts',
+    'vitest.setup.ts', 'jest.config.js', 'jest.config.ts', 'jest.setup.js', 'test/setup.ts', 'tests/setup.ts', 'src/test/setup.ts', 'prisma/schema.prisma'];
+  for (const d of ['', ...subprojects(cwd)]) {
+    for (const f of files) {
+      try {
+        for (const m of readFileSync(join(cwd, d, f), 'utf8').matchAll(/\b([A-Z][A-Z0-9_]*(?:DATABASE|DB)[A-Z0-9_]*_URL|DATABASE_URL)\b/g)) names.add(m[1]);
+      } catch {
+        /* file not there */
+      }
+    }
+  }
+  const list = [...names];
+  return list.find((n) => /TEST/.test(n)) || list[0] || 'DATABASE_URL';
+}
+
 function cmdInit(args) {
   const cwd = process.cwd();
   const force = args.includes('--force');
@@ -239,7 +258,8 @@ function cmdInit(args) {
     console.log(`\n⚠️  Your tests look like they use a shared database or a single worker (${db.join(', ')}).`);
     console.log('   Recy waits for other test runs to finish before starting its own, but a separate test database is safer.');
     console.log('   Add it to .receipts.json and approve it with `npx @agentreceipts/recy trust --yes`:');
-    console.log('     { "env": { "DATABASE_URL": "postgres://localhost/myapp_test_recy" } }');
+    console.log(`     { "env": { "${databaseVarName(cwd)}": "postgres://user:password@localhost:5432/myapp_test_recy" } }`);
+    console.log('   If the URL contains a password, add .receipts.json to .gitignore so it is never committed.');
   }
 }
 

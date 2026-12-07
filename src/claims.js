@@ -44,6 +44,8 @@ const FILE = String.raw`[\`"]?([\w@.\/\\-]+\.[a-zA-Z0-9]{1,6}|(?:[\w@.\/\\-]*[\/
 const FILE_DIRECT = new RegExp(String.raw`\b${VERBS}\s+(?:the\s+|a\s+|new\s+)*(?:file\s+)?${FILE}`, 'gi');
 // "fixed the login bug in auth.js", "wrote tests for the parser in test/parser.test.js"
 const FILE_IN = new RegExp(String.raw`\b${VERBS}\b[^.;?!\n]{0,50}?\b(?:in|to|inside|within)\s+(?:the\s+file\s+)?${FILE}`, 'gi');
+// "added X to <file>" / "put X in <file>": X is content and the file comes after.
+const FILE_TARGET_AFTER = new RegExp(String.raw`^\s+(?:to|in|into|inside)\s+(?:the\s+)?(?:file\s+)?${FILE}`, 'i');
 // "...and `src/server.ts`" right after a file claim
 const FILE_MORE = new RegExp(String.raw`^\s*(?:,\s*(?:and\s+)?|and\s+|&\s*)(?:the\s+)?${FILE}`, 'i');
 
@@ -163,6 +165,12 @@ export function extractClaims(input) {
 
     for (const re of [FILE_DIRECT, FILE_IN]) {
       for (const m of s.matchAll(re)) {
+        // "added zod.parse to src/a.ts": the file is what follows "to"; zod.parse is just content.
+        const target = re === FILE_DIRECT && FILE_TARGET_AFTER.exec(s.slice(m.index + m[0].length));
+        if (target) {
+          addFile(target[1], `${m[0].trim()}${target[0]}`);
+          continue;
+        }
         addFile(m[1], m[0]);
         // follow "a.ts and b.ts" lists; quote each as "<verb> b.ts", not the fragment "and b.ts"
         const verb = m[0].trim().split(/\s+/)[0];

@@ -35,8 +35,13 @@ export function parseTranscript(jsonl) {
   }
 
   let start = 0;
+  let turnStartedAt = null; // when the user's last prompt was sent (ms), if the transcript records it
   entries.forEach((e, i) => {
-    if (isRealUserPrompt(e)) start = i + 1;
+    if (isRealUserPrompt(e)) {
+      start = i + 1;
+      const t = Date.parse(e.timestamp);
+      turnStartedAt = Number.isNaN(t) ? null : t;
+    }
   });
 
   const texts = [];
@@ -83,7 +88,7 @@ export function parseTranscript(jsonl) {
     }
   }
 
-  return { finalText: texts.join('\n'), commands, actions, runs: runs.filter((r) => r.done), lastEditAt };
+  return { finalText: texts.join('\n'), commands, actions, runs: runs.filter((r) => r.done), lastEditAt, turnStartedAt };
 }
 
 export function readTranscript(path) {

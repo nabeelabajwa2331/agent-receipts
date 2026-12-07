@@ -319,7 +319,13 @@ function gitHasChanges(cwd, relPath) {
   return r.stdout.trim().length > 0;
 }
 
-function verifyFile(claim, cwd) {
+function gitIgnored(cwd, relPath) {
+  return spawnSync('git', ['check-ignore', '-q', '--', relPath.replace(/\\/g, '/')], { cwd }).status === 0;
+}
+
+// `since` = when this turn started (ms), from the transcript; lets Recy check the file on disk when
+// git can't tell: ignored files never show changes, and committed changes no longer do.
+function verifyFile(claim, cwd, since = null) {
   const abs = resolve(cwd, claim.file);
   // Never look outside the project, not even to check whether a file exists.
   if (!isInside(resolve(cwd), abs)) {
@@ -335,13 +341,21 @@ function verifyFile(claim, cwd) {
   if (!statSync(abs).isFile()) {
     return { status: 'unverified', detail: `\`${claim.file}\` is not a file.` };
   }
-  const changed = gitHasChanges(cwd, relative(resolve(cwd), abs));
+  const rel = relative(resolve(cwd), abs);
+  const touchedThisTurn = since !== null && statSync(abs).mtimeMs >= since - 2000;
+  const changed = gitHasChanges(cwd, rel);
   if (changed === null) {
+    if (touchedThisTurn) return { status: 'pass', detail: 'Not a git repo, but the file was modified during this turn.' };
     return { status: 'unverified', detail: 'File exists, but this is not a git repo so changes can\'t be confirmed.' };
   }
-  return changed
-    ? { status: 'pass', detail: 'File has uncommitted changes.' }
-    : { status: 'fail', detail: `\`${claim.file}\` exists but git shows no changes to it.` };
+  if (changed) return { status: 'pass', detail: 'File has uncommitted changes.' };
+  if (gitIgnored(cwd, rel)) {
+    if (touchedThisTurn) return { status: 'pass', detail: `\`${claim.file}\` is git-ignored, so Recy checked it on disk: it was modified during this turn.` };
+    if (since !== null) return { status: 'fail', detail: `\`${claim.file}\` is git-ignored, and on disk it wasn't modified during this turn.` };
+    return { status: 'unverified', detail: `\`${claim.file}\` exists but is git-ignored, so git can't show whether it changed.` };
+  }
+  if (touchedThisTurn) return { status: 'pass', detail: 'File was modified during this turn (already committed).' };
+  return { status: 'fail', detail: `\`${claim.file}\` exists but git shows no changes to it.` };
 }
 
 /* ------------------------------------------------------------------ main */
@@ -352,7 +366,7 @@ function verifyFile(claim, cwd) {
 //   hookMode     running as the Claude Code hook: check for other test runs, cache, log decisions.
 export function verifyClaims(
   claims,
-  { cwd, commandsRun = null, runs = null, lastEditAt = -1, config = {}, now = Date.now, hookMode = false, persist }
+  { cwd, commandsRun = null, runs = null, lastEditAt = -1, since = null, config = {}, now = Date.now, hookMode = false, persist }
 ) {
   const settings = trustedSettings(config);
   const approved = settings && isTrusted(cwd, settings);
@@ -444,7 +458,7 @@ export function verifyClaims(
   }
 
   const results = claims.map((claim) => {
-    if (claim.kind === 'file') return { claim, ...verifyFile(claim, cwd) };
+    if (claim.kind === 'file') return { claim, ...verifyFile(claim, cwd, since) };
 
     const ranIt = commandsRun ? commandsRun.some((c) => RAN_HINTS[claim.kind].test(c)) : undefined;
     if (settings && !approved && (custom?.[claim.kind] || customEnv(config))) {

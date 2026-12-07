@@ -192,3 +192,37 @@ test('a piped or chained command is never reused as proof (its exit code is not 
     assert.equal(r.reused, true, command);
   }
 });
+
+test('git-ignored and already-committed files are checked on disk against the turn start', () => {
+  const dir = project('ignored', { '.gitignore': '.receipts.json\n', 'src/a.js': 'a' });
+  spawnSync('git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -q -m init', { cwd: dir, shell: true });
+  const since = Date.now() - 1000;
+  writeFileSync(join(dir, '.receipts.json'), '{}');
+  const [ignored] = verifyClaims(extractClaims('I created .receipts.json.'), { cwd: dir, config: {}, since });
+  assert.equal(ignored.status, 'pass');
+  assert.match(ignored.detail, /git-ignored/);
+  const [old] = verifyClaims(extractClaims('I created .receipts.json.'), { cwd: dir, config: {}, since: Date.now() + 60000 });
+  assert.equal(old.status, 'fail');
+  const [noTranscript] = verifyClaims(extractClaims('I created .receipts.json.'), { cwd: dir, config: {} });
+  assert.equal(noTranscript.status, 'unverified');
+  // edited and committed during the turn: git shows nothing, but it did change
+  writeFileSync(join(dir, 'src', 'a.js'), 'b');
+  spawnSync('git -c user.name=t -c user.email=t@t commit -qam edit', { cwd: dir, shell: true });
+  const [committed] = verifyClaims(extractClaims('I updated src/a.js.'), { cwd: dir, config: {}, since });
+  assert.equal(committed.status, 'pass');
+  assert.match(committed.detail, /already committed/);
+});
+
+test('"added X to Y": Y is the file, X is just content', () => {
+  const files = (t) => extractClaims(t).map((c) => c.file);
+  assert.deepEqual(files('I added zod.parse to src/api.ts.'), ['src/api.ts']);
+  assert.deepEqual(files('Added TEST_DATABASE_URL to .receipts.json.'), ['.receipts.json']);
+  assert.deepEqual(files('I added src/new.ts.'), ['src/new.ts']);
+});
+
+test('init suggests the database variable the project actually uses', () => {
+  const dir = project('dbname', { 'server/package.json': pkg('vitest run --maxWorkers=1'), 'server/.env.test': 'TEST_DATABASE_URL=postgres://x' });
+  const out = spawnSync(process.execPath, [BIN, 'init'], { cwd: dir, encoding: 'utf8', env: { ...process.env, AGENTRECEIPTS_HOME: home } }).stdout;
+  assert.match(out, /"TEST_DATABASE_URL"/);
+  assert.match(out, /add \.receipts\.json to \.gitignore/);
+});
