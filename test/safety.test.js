@@ -166,3 +166,29 @@ test('"All tests pass" checks every part, even ones without changes; plain "test
   assert.match(plain.detail, /skipped server/);
   assert.equal(extractClaims('Client tests passed.')[0].quote, 'Client tests passed');
 });
+
+test('excerpt never shows passing tests as errors, even ones named "...failure..."', () => {
+  const out = [
+    ...Array.from({ length: 25 }, (_, i) => `✔ handles failure case ${i} (2ms)`),
+    'ℹ fail 1',
+    '✖ order total includes tax',
+    "  AssertionError [ERR_ASSERTION]: expected total 125 (with tax), got 120",
+  ].join('\n');
+  const e = excerpt(out);
+  assert.match(e, /expected total 125/);
+  assert.match(e, /✖ order total/);
+  assert.doesNotMatch(e, /✔/);
+});
+
+test('a piped or chained command is never reused as proof (its exit code is not the tests\')', () => {
+  const dir = project('pipes', { 'package.json': pkg(FAIL) }); // re-running fails, so "pass" would mean reuse
+  const claim = () => extractClaims('All tests pass.');
+  for (const command of ['npm test | tail -5', 'npm test 2>&1 | Select-String fail', 'npm test; echo done', 'npm test || true', 'npm test &']) {
+    const [r] = verifyClaims(claim(), { cwd: dir, config: {}, runs: [{ command, ok: true, at: 9 }], lastEditAt: 1 });
+    assert.equal(r.status, 'fail', command);
+  }
+  for (const command of ['npm test', 'npm test 2>&1', 'cd . && npm test']) {
+    const [r] = verifyClaims(claim(), { cwd: dir, config: {}, runs: [{ command, ok: true, at: 9 }], lastEditAt: 1 });
+    assert.equal(r.reused, true, command);
+  }
+});

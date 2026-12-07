@@ -172,8 +172,11 @@ const normDir = (d) => d.replace(/\\/g, '/').replace(/^\.\/?/, '').replace(/\/+$
 const SCRIPT_RUN =
   /^(?:cd\s+"?([^"&;|]+?)"?\s*&&\s*)?(?:npm|pnpm|yarn|bun)\s+(?:(?:--prefix|--dir|-C|--cwd)\s+"?([^"\s]+)"?\s+)?(?:run(?:-script)?\s+)?(?:--silent\s+|-s\s+)?([\w:.-]+)\s*$/i;
 
+const HIDES_EXIT_CODE = /(?<![|&>])\|(?!\|)|\|\||;|&\s*$|(?<![&>\d])&(?![&>])/;
+
 export function parseScriptRun(command) {
-  const m = SCRIPT_RUN.exec(command.trim());
+  // `2>&1` only merges output streams; the exit code is unchanged.
+  const m = SCRIPT_RUN.exec(command.replace(/\s+\d?>&\d\b/g, '').trim());
   return m ? { dir: normDir(m[1] || m[2] || ''), script: m[3] } : null;
 }
 
@@ -282,13 +285,15 @@ const CODE_FRAME = /^\s*(?:>\s*)?\d+\s*\||^\s*\|\s|^\s*\^+\s*$/; // "  65| data:
 const SUMMARY_LINE =
   /^\s*(?:Tests?(?: Files| Suites)?:?\s+.*\b(?:passed|failed|total)\b|.*\b\d+\s+(?:passed|failed|passing|failing)\b|=+ .*(?:passed|failed).* =+$|FAILED|Ran \d+ tests?)/i;
 const ERROR_LINE = /error|fail|expected|assert|✗|✕|×|traceback|panic|exception|received/i;
+const PASS_LINE = /^\s*(?:✔|✓|√|PASS\b|ok\s+\d+\b)/;
 
 // Keep the part of a failed command's output that explains the failure: the summary line(s) and
 // the real error lines, never stack or source frames (e.g. `at Module.load` or `65| data: {`).
 export function excerpt(text, max = 20) {
   const all = text.trim().split(/\r?\n/);
   if (all.length <= max) return all.join('\n');
-  const lines = all.filter((l) => !STACK_FRAME.test(l) && !CODE_FRAME.test(l) && l.trim());
+  // Passing tests are never the explanation, even when named "handles failure ..." (✔, ✓, PASS, ok 3).
+  const lines = all.filter((l) => !STACK_FRAME.test(l) && !CODE_FRAME.test(l) && !PASS_LINE.test(l) && l.trim());
   const summary = lines.filter((l) => SUMMARY_LINE.test(l)).slice(-3);
   const errors = lines.filter((l) => ERROR_LINE.test(l) && !summary.includes(l)).slice(0, max - summary.length - 3);
   const picked = [...new Set([...summary, ...errors])];
@@ -359,7 +364,9 @@ export function verifyClaims(
   const waitMs = (config.waitForOtherRunsSeconds ?? 90) * 1000;
   const save = persist ?? (hookMode && canPersist(cwd));
   const state = save ? loadState(cwd) : { results: {}, flaky: {} };
-  const fresh = (runs || []).filter((r) => r.ok && r.at > lastEditAt);
+  // A run only proves something if its exit code is the check's own: `npm test | tail`, `a; b`,
+  // `a || b` or `a &` report the status of something else. `cd x && npm test` is fine.
+  const fresh = (runs || []).filter((r) => r.ok && r.at > lastEditAt && !HIDES_EXIT_CODE.test(r.command));
   const plans = new Map();
   const planFor = (target, whole) => {
     const key = `${target || ''}|${whole ? 'all' : ''}`;
