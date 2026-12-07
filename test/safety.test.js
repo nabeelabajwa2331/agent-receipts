@@ -226,3 +226,17 @@ test('init suggests the database variable the project actually uses', () => {
   assert.match(out, /"TEST_DATABASE_URL"/);
   assert.match(out, /add \.receipts\.json to \.gitignore/);
 });
+
+test('init does not warn about a shared database once a separate one is configured and approved', () => {
+  const dir = project('dbdone', {
+    'server/package.json': pkg('vitest run --maxWorkers=1'),
+    '.receipts.json': { env: { TEST_DATABASE_URL: 'postgres://localhost/x_recy' } },
+  });
+  const env = { ...process.env, AGENTRECEIPTS_HOME: home };
+  const init = () => spawnSync(process.execPath, [BIN, 'init', '--force'], { cwd: dir, encoding: 'utf8', env }).stdout;
+  assert.match(init(), /isn't approved yet/);
+  spawnSync(process.execPath, [BIN, 'trust', '--yes'], { cwd: dir, encoding: 'utf8', env });
+  const out = init();
+  assert.match(out, /✓ Recy runs your tests on its own database \(TEST_DATABASE_URL/);
+  assert.doesNotMatch(out, /shared database or a single worker/);
+});

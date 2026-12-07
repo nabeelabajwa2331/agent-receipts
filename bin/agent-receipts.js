@@ -254,7 +254,18 @@ function cmdInit(args) {
     console.log(`  Sub-projects found: ${subs.join(', ')}. Claims like "client tests pass" check only that part.`);
   }
   const db = sharedDatabaseHints(cwd);
-  if (db.length) {
+  // Already set up? Then say so instead of warning again.
+  const config = loadConfig(cwd);
+  const dbVars = Object.keys(customEnv(config) || {}).filter((k) => /DATABASE|DB/i.test(k));
+  const recySettings = trustedSettings(config);
+  if (db.length && dbVars.length) {
+    if (recySettings && isTrusted(cwd, recySettings)) {
+      console.log(`\n✓ Recy runs your tests on its own database (${dbVars.join(', ')} from .receipts.json, approved).`);
+    } else {
+      console.log(`\n⚠️  .receipts.json sets ${dbVars.join(', ')} for Recy's runs, but it isn't approved yet.`);
+      console.log('   Review and approve it with: npx @agentreceipts/recy trust --yes');
+    }
+  } else if (db.length) {
     console.log(`\n⚠️  Your tests look like they use a shared database or a single worker (${db.join(', ')}).`);
     console.log('   Recy waits for other test runs to finish before starting its own, but a separate test database is safer.');
     console.log('   Add it to .receipts.json and approve it with `npx @agentreceipts/recy trust --yes`:');
