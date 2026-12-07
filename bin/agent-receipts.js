@@ -19,6 +19,7 @@ import {
 } from '../src/memory.js';
 import { customCommands, customEnv, trustedSettings, isTrusted, trust } from '../src/trust.js';
 import { readDecisions } from '../src/state.js';
+import { computeStats, formatStats, formatDecisions } from '../src/stats.js';
 
 const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -30,13 +31,44 @@ Usage:
   npx @agentreceipts/recy uninstall                 Remove the hooks from ./.claude/settings.json
   npx @agentreceipts/recy check "<agent message>"   Verify claims in a message (or pipe it via stdin)
   npx @agentreceipts/recy check --transcript <file> Verify the last turn of a Claude Code transcript
+  npx @agentreceipts/recy stats                     Recy's record here: claims verified, caught as false, unverified
   npx @agentreceipts/recy log                       Show Recy's recent decisions in this project
   npx @agentreceipts/recy remember "<correction>"   Save a correction, e.g. "use pnpm instead of npm"
   npx @agentreceipts/recy memory                    List saved corrections
   npx @agentreceipts/recy forget <id>               Delete a saved correction
   npx @agentreceipts/recy trust [--yes]             Review and approve .receipts.json commands and env
   npx @agentreceipts/recy hook                      Run as a Claude Code hook (reads JSON on stdin)
+
+In Claude Code, type *recy (or *recy log, *recy memory, *recy help) to ask Recy directly.
 `;
+
+// Messages typed in the chat that Recy answers itself, instantly and without the AI:
+// the answer comes straight from Recy's own records, so it can't be made up.
+const CHAT_COMMAND = /^\s*\*recy\b\s*(\w*)/i;
+const CHAT_HELP = `🧾 Ask Recy in the chat:
+   *recy          Recy's record: claims verified, caught as false, unverified
+   *recy log      the last 10 decisions
+   *recy memory   your saved corrections
+   *recy help     this list
+These are answered by Recy from its own records, not by the AI, and aren't sent to the AI.`;
+
+function chatAnswer(sub, cwd) {
+  const memory = loadMemory(cwd);
+  switch (sub.toLowerCase()) {
+    case '':
+    case 'stats':
+    case 'status':
+      return formatStats(computeStats(readDecisions(cwd, 500), memory.corrections));
+    case 'log':
+      return `🧾 Recy's last decisions:\n${formatDecisions(readDecisions(cwd, 10))}`;
+    case 'memory':
+      return memory.corrections.length
+        ? `🧾 Saved corrections:\n${memory.corrections.map((c) => `   #${c.id} "${c.text}"${c.forbid ? `  [flags \`${c.forbid}\`]` : ''}${c.repeats ? `  (repeated ${c.repeats}x)` : ''}`).join('\n')}`
+        : '🧾 No corrections saved yet.';
+    default:
+      return CHAT_HELP;
+  }
+}
 
 function readStdin() {
   try {
@@ -75,6 +107,12 @@ function cmdCheck(args) {
 // every message, so it never runs checks or touches the network.
 function onPrompt(input, cwd) {
   const prompt = input.prompt || '';
+  const chat = CHAT_COMMAND.exec(prompt);
+  if (chat) {
+    // "block" stops the message from reaching the AI and shows Recy's answer to the user instead.
+    console.log(JSON.stringify({ decision: 'block', reason: chatAnswer(chat[1], cwd) }));
+    return;
+  }
   if (isCorrection(prompt)) addCorrection(cwd, prompt);
   const memory = loadMemory(cwd);
   if (memory.corrections.length === 0) return;
@@ -324,14 +362,12 @@ function cmdLog(args) {
   const n = Number(args[0]) || 20;
   const entries = readDecisions(process.cwd(), n);
   if (!entries.length) return console.log('No decisions logged yet. Recy logs here once its hook has run in this project.');
-  const icon = { pass: '✅', fail: '❌', unverified: '⚠️' };
-  for (const e of entries) {
-    const how = e.reused ? ' (reused agent run)' : e.cached ? ' (cached)' : '';
-    const d = new Date(e.at); // shown in your local time
-    const when = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${d.toTimeString().slice(0, 8)}`;
-    const src = e.source === 'check' ? ' [manual check]' : '';
-    console.log(`${when}  ${icon[e.status] || '?'} ${JSON.stringify(e.claim)}${e.command ? `  via ${e.command}` : ''}${how}${src}`);
-  }
+  console.log(formatDecisions(entries)); // times are shown in your local time
+}
+
+function cmdStats() {
+  const cwd = process.cwd();
+  console.log(formatStats(computeStats(readDecisions(cwd, 500), loadMemory(cwd).corrections)));
 }
 
 function cmdRemember(args) {
@@ -364,6 +400,7 @@ const commands = {
   init: cmdInit,
   uninstall: cmdUninstall,
   log: cmdLog,
+  stats: cmdStats,
   remember: cmdRemember,
   memory: cmdMemory,
   forget: cmdForget,
