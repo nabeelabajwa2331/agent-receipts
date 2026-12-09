@@ -1,6 +1,6 @@
 {
   "name": "@agentreceipts/recy",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Recy catches AI coding agents faking 'tests pass': it runs the real checks, sends the agent back when it's wrong, and remembers your corrections.",
   "type": "module",
   "bin": {

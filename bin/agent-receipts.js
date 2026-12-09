@@ -20,6 +20,7 @@ import {
 import { customCommands, customEnv, trustedSettings, isTrusted, trust } from '../src/trust.js';
 import { readDecisions } from '../src/state.js';
 import { computeStats, formatStats, formatDecisions } from '../src/stats.js';
+import { useColor } from '../src/color.js';
 
 const PKG = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -99,7 +100,7 @@ function cmdCheck(args) {
   }
   const results = check(text, cwd, commands, transcript);
   const repeats = findRepeats(loadMemory(cwd), actions);
-  console.log(formatReport(results, repeats));
+  console.log(formatReport(results, repeats, { color: useColor() }));
   process.exit(summarize(results).fail + repeats.length > 0 ? 1 : 0);
 }
 
@@ -383,12 +384,12 @@ function cmdLog(args) {
   const n = Number(args[0]) || 20;
   const entries = readDecisions(process.cwd(), n);
   if (!entries.length) return console.log('No decisions logged yet. Recy logs here once its hook has run in this project.');
-  console.log(formatDecisions(entries)); // times are shown in your local time
+  console.log(formatDecisions(entries, { color: useColor() })); // times are shown in your local time
 }
 
 function cmdStats() {
   const cwd = process.cwd();
-  console.log(formatStats(computeStats(readDecisions(cwd, 500), loadMemory(cwd).corrections)));
+  console.log(formatStats(computeStats(readDecisions(cwd, 500), loadMemory(cwd).corrections), { color: useColor() }));
 }
 
 function cmdRemember(args) {

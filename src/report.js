@@ -1,3 +1,5 @@
+import { palette } from './color.js';
+
 const ICON = { pass: '✅', fail: '❌', unverified: '⚠️' };
 
 export function summarize(results) {
@@ -11,19 +13,31 @@ function repeatLine(r) {
   return `you were told "${c.text}", but your ${r.tool} call ${why}.`;
 }
 
-export function formatReport(results, repeats = []) {
-  if (results.length === 0 && repeats.length === 0) return '🧾 Recy: no verifiable claims found.';
+// Lines inside a check's output that explain a failure get the "false" color.
+const ERROR_DETAIL = /error|fail(?:ed)?\b|expected|assert|✖|✗|×|traceback|panic|exception/i;
+
+// `color` = true when printing to a terminal (see color.js); hook messages stay plain text.
+export function formatReport(results, repeats = [], { color = false } = {}) {
+  const c = palette(color);
+  if (results.length === 0 && repeats.length === 0) return c.dim('🧾 Recy: no verifiable claims found.');
   const s = summarize(results);
-  const lines = [`🧾 Recy: ${s.pass} verified, ${s.fail} false, ${s.unverified} unverified`];
+  const lines = [c.bold(c.lime(`🧾 Recy: ${s.pass} verified, ${s.fail} false, ${s.unverified} unverified`))];
+  const head = { pass: (t) => c.bold(c.lime(t)), fail: (t) => c.bold(c.coral(t)), unverified: (t) => c.bold(c.sun(t)) };
   for (const r of results) {
-    lines.push(`${ICON[r.status]} "${r.claim.quote}"`);
-    lines.push('   ' + r.detail.split('\n').join('\n   '));
+    lines.push(head[r.status](`${ICON[r.status]} "${r.claim.quote}"`));
+    for (const [i, line] of r.detail.split('\n').entries()) {
+      const styled =
+        /^(Full log:|\(Checked )/.test(line) ? c.dim(line)
+        : r.status === 'fail' && i > 0 && ERROR_DETAIL.test(line) ? c.coral(line)
+        : line;
+      lines.push(`   ${styled}`);
+    }
     // Only worth saying when the claim didn't hold up: "it said so without checking".
     if (r.ranIt === false && r.claim.kind !== 'file' && r.status !== 'pass') {
-      lines.push('   (the agent said this without running a check first)');
+      lines.push(c.dim('   (the agent said this without running a check first)'));
     }
   }
-  for (const r of repeats) lines.push(`🔁 Repeated mistake: ${repeatLine(r)}`);
+  for (const r of repeats) lines.push(c.bold(c.sun(`🔁 Repeated mistake: ${repeatLine(r)}`)));
   return lines.join('\n');
 }
 
