@@ -1,6 +1,6 @@
 {
   "name": "@agentreceipts/recy",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Catch AI coding agents when they claim 'tests pass' without proof, and stop them repeating mistakes you already corrected.",
   "type": "module",
   "bin": {

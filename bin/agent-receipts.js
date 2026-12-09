@@ -171,14 +171,33 @@ function recyHome() {
 // ~/.agentreceipts/versions/<version>/ and run it from there with node (no npm lookup per message).
 // No `|| npx` fallback: `||` isn't valid in Windows PowerShell 5.1. If the copy is ever deleted,
 // running `init` again restores it. Pinned to the exact version either way.
-function hookCommand() {
+//
+// The command always points at a launcher (~/.agentreceipts/run.mjs) that runs the version named in
+// this project's .receipts/version. Upgrading only rewrites that file, never the hook command, so
+// Claude Code (which reads hook commands only at session start) needs no restart to pick it up.
+// Returns { command, previous } where previous is the version the project used before, if any.
+function installHook(cwd) {
   const script = join(PACKAGE_ROOT, 'bin', 'agent-receipts.js');
-  if (!/[\\/]_npx[\\/]/.test(script)) return `node "${script}" hook`; // a real install or a checkout
-  const dest = join(recyHome(), 'versions', PKG.version);
+  const fromNpx = /[\\/]_npx[\\/]/.test(script) || process.env.RECY_INSTALL_MODE === 'launcher';
+  // A git checkout or global install: run it in place (edits to it apply immediately anyway).
+  if (!fromNpx) return { command: `node "${script}" hook`, previous: null };
+
+  const home = recyHome();
+  const dest = join(home, 'versions', PKG.version);
   for (const part of ['bin', 'src', 'package.json', 'LICENSE']) {
     if (existsSync(join(PACKAGE_ROOT, part))) cpSync(join(PACKAGE_ROOT, part), join(dest, part), { recursive: true });
   }
-  return `node "${join(dest, 'bin', 'agent-receipts.js')}" hook`;
+  cpSync(join(PACKAGE_ROOT, 'bin', 'launcher.mjs'), join(home, 'run.mjs'));
+  const versionFile = join(cwd, '.receipts', 'version');
+  let previous = null;
+  try {
+    previous = readFileSync(versionFile, 'utf8').trim();
+  } catch {
+    /* first install */
+  }
+  mkdirSync(dirname(versionFile), { recursive: true });
+  writeFileSync(versionFile, `${PKG.version}\n`);
+  return { command: `node "${join(home, 'run.mjs')}" hook`, previous };
 }
 
 const isOurs = (h) => /agent-?receipts|\brecy\b/.test(h.command || '');
@@ -254,7 +273,7 @@ function cmdInit(args) {
   const settingsPath = join(cwd, '.claude', 'settings.json');
   mkdirSync(dirname(settingsPath), { recursive: true });
   const settings = readSettings(settingsPath);
-  const command = hookCommand();
+  const { command, previous } = installHook(cwd);
   settings.hooks ??= {};
 
   const changed = [];
@@ -281,7 +300,9 @@ function cmdInit(args) {
   if (changed.length) {
     writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
     console.log(`Recy ${PKG.version}: ${changed.join(', ')} in ${settingsPath}`);
-    console.log('Restart Claude Code in this project to activate them.');
+    console.log('Restart Claude Code in this project once to activate them. Later upgrades need no restart.');
+  } else if (previous && previous !== PKG.version) {
+    console.log(`Switched this project from Recy ${previous} to ${PKG.version}. No restart needed: the next message uses it.`);
   } else {
     console.log(`Recy ${PKG.version} hooks are already installed in ${settingsPath} (use --force to reinstall).`);
   }
