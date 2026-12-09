@@ -1,45 +1,118 @@
-# agentreceipts 🧾
+# Recy 🧾
 
-**Your AI coding agent says "All tests pass ✅". Does it, though?**
+[![tests](https://github.com/nabeelabajwa2331/agent-receipts/actions/workflows/test.yml/badge.svg)](https://github.com/nabeelabajwa2331/agent-receipts/actions/workflows/test.yml)
+[![npm](https://img.shields.io/npm/v/@agentreceipts/recy)](https://www.npmjs.com/package/@agentreceipts/recy)
+[![license: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-agentreceipts makes AI coding agents like Claude Code prove what they say. It is built around **Recy**, a small validator that checks the agent's work before the agent is allowed to call it done.
+**Your AI coding agent says "All tests pass ✅". Recy checks.**
 
-## What it does
-
-1. **Checks the agent's claims.** When the agent says *tests pass*, *build succeeds*, *lint is clean* or *I updated `src/app.js`*, Recy runs the real checks. If a claim is false, the agent is sent back to fix it.
-2. **Remembers your corrections.** Tell it "use pnpm instead of npm" once. If the agent makes the same mistake later, it gets caught.
+Recy (part of agentreceipts) is a validator for AI coding agents like Claude Code. When the agent finishes, Recy reads what it claimed and runs the real checks. A false claim sends the agent back to fix it. It also remembers your corrections, so the agent can't quietly repeat a mistake you already fixed.
 
 ```
-agentreceipts: 0 verified, 1 false, 0 unverified
+🧾 Recy: 1 verified, 2 false, 0 unverified
+✅ "updated src/api.js"
+   File has uncommitted changes.
+❌ "updated src/auth.js"
+   File `src/auth.js` does not exist.
 ❌ "All tests pass"
-   `npm run --silent test` failed:
-   FAIL auth.test.js: expected 200, got 401
-   (the agent never ran a command for this before claiming it)
+   `npm run --silent test` failed (exit code 1):
+   Tests  1 failed | 54 passed (55)
+   AssertionError: expected total 125 (with tax), got 120
+   Full log: .receipts/logs/2026-12-07T18-40-57-503Z-tests.log
 🔁 Repeated mistake: you were told "use pnpm instead of npm", but your Bash call used `npm` instead of `pnpm`.
 ```
 
-## What gets checked
+## Install (Claude Code)
 
-| Claim | How it's verified |
+In your project folder:
+
+```bash
+npx @agentreceipts/recy init
+```
+
+Restart Claude Code once. Later upgrades (`npx @agentreceipts/recy@<version> init`) take effect without a restart.
+
+## What it checks
+
+| The agent says | Recy runs |
 |---|---|
-| "tests pass" | runs your tests |
-| "build succeeds" | runs your build |
-| "lint is clean" | runs your linter |
-| "no type errors" | runs the type checker |
-| "I updated `file.js`" | the file exists **and** has changes |
+| "tests pass" | your test command: npm/pnpm scripts, pytest, `go test`, `cargo test`, `make test` |
+| "build succeeds" | your build: npm script, `go build`, `cargo build`, `make build` |
+| "lint is clean" | your lint script, `go vet`, `make lint` |
+| "no type errors" | your typecheck script or `tsc --noEmit` |
+| "I updated `src/api.js`" | the file exists and really changed (git, or on disk for ignored files) |
 
-## Built to be safe
+It reads claims carefully. "Tests **should** pass", questions, instructions, quoted text and work someone else did are ignored. "**Client** tests pass" checks only `client/`. "**All** tests pass" checks every part of a monorepo.
 
-- 🔒 Runs locally on your machine and sends nothing anywhere.
+It stays fast and fair:
+
+- **Reuses evidence.** If the agent already ran the exact check after its last edit and it passed, or the code hasn't changed since Recy's last check, nothing runs again.
+- **No collisions.** It waits for another test run in the same project to finish before starting its own, and can use a separate test database (see below).
+- **No false blame.** A failure that looks environmental (database locked, port in use) is retried once. Commands known to be flaky are retried automatically.
+- **No loops.** The agent is sent back once. If it's still wrong, you get a report instead.
+
+## Ask Recy in the chat
+
+Type these in Claude Code. Recy answers from its own records, and the message never reaches the AI.
+
+| Type | Recy shows |
+|---|---|
+| `*recy` | its record here: claims verified, caught as false, unverified |
+| `*recy log` | the last 10 decisions |
+| `*recy memory` | your saved corrections |
+| `*recy help` | this list |
+
+## Mistake memory
+
+Corrections are saved from your prompts ("use pnpm instead of npm", "never import lodash"), or added by hand:
+
+```bash
+npx @agentreceipts/recy remember "use pnpm instead of npm"
+npx @agentreceipts/recy memory
+npx @agentreceipts/recy forget 1
+```
+
+## Configuration (optional)
+
+`.receipts.json` in the project root:
+
+```json
+{
+  "commands": { "tests": "pnpm vitest run" },
+  "env": { "TEST_DATABASE_URL": "postgres://user:password@localhost:5432/myapp_test_recy" },
+  "timeoutSeconds": 300
+}
+```
+
+Custom `commands` and `env` only take effect after you approve them with `npx @agentreceipts/recy trust --yes`, because a cloned repo could put anything there. If the file contains a password, add it to `.gitignore`.
+
+## Other agents and CI
+
+The automatic checking uses Claude Code hooks. With any other agent, or in CI, pass it the agent's message:
+
+```bash
+npx @agentreceipts/recy check "Done! All tests pass and I updated src/api.js"
+```
+
+It exits with code `1` when a claim is false.
+
+## All commands
+
+```
+init [--force]   install the hooks          uninstall   remove them
+check            verify a message           stats / log  Recy's record and decisions
+remember / memory / forget                  trust [--yes] approve .receipts.json settings
+```
+
+## Security
+
+- 🔒 Runs locally. No network calls, no telemetry, no dependencies.
 - 🛡️ Never runs commands taken from the AI's message.
-- ✋ Custom commands need your approval before they run.
-- 🧠 Saved corrections can't be used to hijack the agent.
+- ✋ Custom commands and environment settings need your approval first.
+- 📌 Hooks run the exact version you installed, never "whatever is newest".
+- 🧠 Saved corrections are given to the agent as quoted data, not instructions.
 
 See [SECURITY.md](SECURITY.md) for the full trust model and how to report a vulnerability.
-
-## Status
-
-Install instructions and the website are coming soon.
 
 ## License
 

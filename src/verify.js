@@ -70,6 +70,36 @@ function folderCommands(cwd, dir) {
   }
   const isPython = ['pyproject.toml', 'pytest.ini', 'setup.py', 'setup.cfg'].some((f) => existsSync(join(abs, f)));
   if (isPython && !cmds.tests) cmds.tests = dir ? `python -m pytest -q "${dir}"` : 'python -m pytest -q';
+
+  // Go, Rust and Makefile projects. Commands run inside the folder via `cd`, which works in every
+  // shell Node uses (cmd.exe and sh). Only checks that ship with the toolchain are used, so a
+  // missing optional tool (e.g. clippy) can never turn into a false "failed".
+  const inDir = (c) => (dir ? `cd "${dir}" && ${c}` : c);
+  if (existsSync(join(abs, 'go.mod'))) {
+    cmds.tests ??= inDir('go test ./...');
+    cmds.build ??= inDir('go build ./...');
+    cmds.lint ??= inDir('go vet ./...');
+  }
+  if (existsSync(join(abs, 'Cargo.toml'))) {
+    cmds.tests ??= inDir('cargo test --quiet');
+    cmds.build ??= inDir('cargo build --quiet');
+  }
+  const makefile = ['Makefile', 'makefile', 'GNUmakefile'].map((f) => join(abs, f)).find((f) => existsSync(f));
+  if (makefile) {
+    let text = '';
+    try {
+      text = readFileSync(makefile, 'utf8');
+    } catch {
+      /* unreadable */
+    }
+    const target = (...names) => names.find((n) => new RegExp(`^${n}\\s*:(?!=)`, 'm').test(text));
+    const make = (t) => inDir(`make ${t}`);
+    const t = target('test', 'check'), b = target('build', 'all'), l = target('lint'), y = target('typecheck', 'types');
+    if (t) cmds.tests ??= make(t);
+    if (b) cmds.build ??= make(b);
+    if (l) cmds.lint ??= make(l);
+    if (y) cmds.types ??= make(y);
+  }
   return { cmds, parts };
 }
 
@@ -87,7 +117,7 @@ export function subprojects(cwd) {
   const top = list('');
   const nested = ['packages', 'apps', 'services'].filter((d) => top.includes(d)).flatMap(list);
   return [...top, ...nested].filter((d) =>
-    ['package.json', 'pyproject.toml', 'pytest.ini', 'setup.py', 'tsconfig.json'].some((f) => existsSync(join(cwd, d, f)))
+    ['package.json', 'pyproject.toml', 'pytest.ini', 'setup.py', 'tsconfig.json', 'go.mod', 'Cargo.toml', 'Makefile'].some((f) => existsSync(join(cwd, d, f)))
   );
 }
 
@@ -214,7 +244,7 @@ const ENV_FAILURE =
   /\b(?:ECONNREFUSED|ECONNRESET|EADDRINUSE|ETIMEDOUT|EBUSY|SQLITE_BUSY|database is locked|deadlock|lock wait timeout|could not obtain lock|too many (?:connections|clients)|connection (?:refused|terminated|reset)|socket hang up|address already in use|port \d+ is (?:already )?in use|Test timed out|timed? ?out after)\b/i;
 
 const TEST_PROCESS =
-  /\b(?:vitest|jest|mocha|pytest|ava|playwright\s+test|cypress\s+run)\b|(?:^|[\\/\s"])(?:npm|pnpm|yarn|bun)(?:\.cmd|\.js)?"?\s+(?:run\s+)?(?:--silent\s+)?test\b/i;
+  /\b(?:vitest|jest|mocha|pytest|ava|playwright\s+test|cypress\s+run|go\s+test|cargo\s+test)\b|(?:^|[\\/\s"])(?:npm|pnpm|yarn|bun)(?:\.cmd|\.js)?"?\s+(?:run\s+)?(?:--silent\s+)?test\b/i;
 
 function processTable() {
   const r =
@@ -242,18 +272,48 @@ function otherTestRun(cwd) {
   for (let p = byPid.get(process.pid); p && !ancestors.has(p.pid); p = byPid.get(p.ppid)) ancestors.add(p.pid);
   ancestors.add(process.pid);
   const candidates = table.filter((p) => !ancestors.has(p.pid) && TEST_PROCESS.test(p.cmd) && !/agent-receipts|\brecy\b/i.test(p.cmd));
-  // On Linux we can see each process's folder: only count runs inside this project.
-  const here = resolve(cwd);
-  return (
-    candidates.find((p) => {
-      if (process.platform !== 'linux') return true;
-      try {
-        return realpathSync(`/proc/${p.pid}/cwd`).startsWith(here);
-      } catch {
-        return true;
-      }
-    }) || null
-  );
+  return candidates.find((p) => belongsToProject(p, byPid, resolve(cwd))) || null;
+}
+
+const norm = (p) => (process.platform === 'win32' ? p.replace(/\//g, '\\').toLowerCase() : p);
+const inside = (dir, root) => norm(dir) === norm(root) || norm(dir).startsWith(norm(root) + sep);
+
+// Is this test process running in this project, or in some other project on the same machine?
+// Linux: its working folder (/proc). macOS: lsof. Windows has no cheap way to read another
+// process's folder, so look for paths in its command line and its parents' (npm, node, shells
+// usually include them). When nothing tells us, assume it's here: waiting is safer than colliding.
+export function belongsToProject(proc, byPid, root) {
+  let folder = null;
+  try {
+    if (process.platform === 'linux') folder = realpathSync(`/proc/${proc.pid}/cwd`);
+    else if (process.platform === 'darwin') {
+      const r = spawnSync('lsof', ['-a', '-p', String(proc.pid), '-d', 'cwd', '-Fn'], { encoding: 'utf8', timeout: 5000 });
+      folder = (r.stdout || '').split('\n').find((l) => l.startsWith('n'))?.slice(1) || null;
+    }
+  } catch {
+    folder = null;
+  }
+  if (folder) return inside(folder, root);
+
+  // Quoted paths may contain spaces ("C:\Users\HT Computers\..."); unquoted ones end at a space.
+  const PATHS = process.platform === 'win32' ? /"([A-Za-z]:\\[^"]+)"|([A-Za-z]:\\[^\s"]+)/g : /"(\/[^"]+)"|(\/[^\s"]+)/g;
+  // A path inside this project anywhere in the process or its parents means "here". Only the
+  // process's own arguments can mean "another project": parents (shells, Claude Code) and every
+  // program's own path (node.exe, npm-cli.js...) say nothing about which project is tested.
+  let elsewhere = false;
+  for (let p = proc, hops = 0; p && hops < 5; p = byPid.get(p.ppid), hops++) {
+    const matches = [...p.cmd.matchAll(PATHS)];
+    for (const [i, m] of matches.entries()) {
+      const path = m[1] || m[2];
+      if (inside(path, root)) return true;
+      const isProgram = i === 0 && m.index <= 1; // the executable at the start of the command line
+      const isTooling = /[\\/](?:node_modules|nodejs|npm-cache|program files|\.nvm|\.volta|\.npm)(?:[\\/]|$)/i.test(path);
+      // A parent folder of this project, or an unquoted path cut off at a space, proves nothing.
+      const isAncestor = inside(root, path) || norm(root).startsWith(norm(path));
+      if (hops === 0 && !isProgram && !isTooling && !isAncestor) elsewhere = true;
+    }
+  }
+  return !elsewhere;
 }
 
 function sleep(ms) {

@@ -1,7 +1,7 @@
 {
   "name": "@agentreceipts/recy",
-  "version": "0.2.1",
-  "description": "Catch AI coding agents when they claim 'tests pass' without proof, and stop them repeating mistakes you already corrected.",
+  "version": "0.2.2",
+  "description": "Recy catches AI coding agents faking 'tests pass': it runs the real checks, sends the agent back when it's wrong, and remembers your corrections.",
   "type": "module",
   "bin": {
     "recy": "bin/agent-receipts.js",
@@ -17,7 +17,7 @@
   "scripts": {
     "test": "node --test"
   },
-  "keywords": ["ai", "agents", "claude-code", "llm", "verification", "hooks", "testing", "coding-agent"],
+  "keywords": ["recy", "ai", "agents", "claude-code", "llm", "verification", "hooks", "testing", "coding-agent", "ai-agents", "hallucination"],
   "author": "agentreceipts contributors",
   "repository": {
     "type": "git",
