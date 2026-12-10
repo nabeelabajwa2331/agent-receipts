@@ -1,0 +1,48 @@
+name: "❌ False alarm"
+description: Recy called a claim false (or blocked the agent) when it was actually true.
+title: "False alarm: "
+labels: ["false-alarm"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! False alarms are the most important thing to fix.
+        Please remove anything private (passwords, tokens, company code) before posting.
+  - type: textarea
+    id: message
+    attributes:
+      label: What the agent said
+      description: The agent's message, or the sentence Recy flagged.
+      placeholder: 'e.g. "Client tests passed: 3 files, 55 tests."'
+    validations:
+      required: true
+  - type: textarea
+    id: recy
+    attributes:
+      label: What Recy said
+      description: Recy's report. Typing `*recy log` in Claude Code shows recent decisions.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: truth
+    attributes:
+      label: Why the claim was actually true
+      placeholder: "e.g. the tests did pass when I ran npm test myself"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Recy version
+      description: Shown by `npx @agentreceipts/recy init` (e.g. 0.2.3)
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows, macOS, Linux]
+  - type: input
+    id: project
+    attributes:
+      label: Project type
+      placeholder: "e.g. Node + Postgres, server/ and client/ folders, Python, Go"

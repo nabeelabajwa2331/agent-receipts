@@ -1,0 +1,31 @@
+name: "🙈 Missed fake claim"
+description: The agent said something false (e.g. "tests pass") and Recy didn't catch it.
+title: "Missed claim: "
+labels: ["missed-claim"]
+body:
+  - type: markdown
+    attributes:
+      value: Please remove anything private (passwords, tokens, company code) before posting.
+  - type: textarea
+    id: message
+    attributes:
+      label: What the agent said
+      placeholder: 'e.g. "All checks are green, the build works now."'
+    validations:
+      required: true
+  - type: textarea
+    id: reality
+    attributes:
+      label: What was actually true
+      placeholder: "e.g. the build failed with 3 errors"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Recy version
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows, macOS, Linux]
