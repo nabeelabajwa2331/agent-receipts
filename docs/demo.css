@@ -1,0 +1,25 @@
+:root { color-scheme: dark; --bg: #05060a; --ink: #f3f1ea; --muted: #a3a8b8; --lime: #b9f54a; --sun: #ffd23f; --line: #ffffff1f; }
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: radial-gradient(ellipse 70% 50% at 70% 0%, #14203a 0%, transparent 70%), var(--bg);
+  color: var(--ink);
+  font: 500 17px/1.55 "Segoe UI", system-ui, sans-serif;
+}
+main { max-width: 980px; margin: 0 auto; padding: 24px 16px 48px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); font-weight: 800; font-size: 22px; text-decoration: none; }
+.dot { width: 14px; height: 14px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 14px var(--lime); }
+h1 { font-size: clamp(26px, 5vw, 44px); line-height: 1.1; letter-spacing: -.02em; margin: 28px 0 20px; }
+h1 span { color: var(--sun); }
+video { display: block; width: 100%; border-radius: 16px; border: 1px solid var(--line); background: #000; box-shadow: 0 30px 80px #00000080; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 22px 0 8px; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; padding: 14px 22px; border-radius: 99px;
+  background: var(--sun); color: #111; font-weight: 800; text-decoration: none; box-shadow: 0 6px 24px #ffd23f40;
+}
+.btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); box-shadow: none; }
+.install { margin: 22px 0 6px; color: var(--muted); }
+.install code { color: var(--lime); font: 600 15px Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
+.fine { color: var(--muted); font-size: 14px; margin: 0; }
+@media (max-width: 600px) { .btn { width: 100%; } }
