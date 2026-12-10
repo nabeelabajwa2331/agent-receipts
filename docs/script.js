@@ -438,10 +438,12 @@ function scalarTrack(keys) {
 
 async function start() {
   // Start right away: canvas text uses system fallback fonts if the web fonts aren't loaded yet.
-  renderer.setPixelRatio(Math.min(devicePixelRatio, innerWidth < 760 ? 1.25 : 1.5));
+  // Phones: render at 1x and skip shadows from the start, so the scene stays smooth and cool.
+  const phone = innerWidth < 760 || matchMedia('(hover: none)').matches;
+  renderer.setPixelRatio(phone ? 1 : Math.min(devicePixelRatio, 1.5));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.1;
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = !phone;
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
@@ -937,9 +939,10 @@ async function start() {
 
     // light + fog: pitch dark on the ground, moonlit in the sky
     const air = smooth(0.7, 1.3, s) * (1 - smooth(3.9, 4.15, s) * 0.55);
-    hemi.intensity = lerp(0.12, 0.9, air);
+    // Small screens need a bit more light to see Recy in the dark opening scene.
+    hemi.intensity = lerp(mobile ? 0.35 : 0.12, 0.9, air);
     moonLight.intensity = lerp(0.06, 1.0, air);
-    recy.fill.intensity = mode === 'patrol' ? 1.6 : 3;
+    recy.fill.intensity = mode === 'patrol' ? (mobile ? 3.5 : 1.6) : 3;
     scene.fog.near = lerp(8, 20, air);
     scene.fog.far = lerp(32, 120, air);
     spot.intensity = mode === 'fly' ? 260 : 120;
@@ -948,8 +951,8 @@ async function start() {
 
     /* --- camera --- */
     if (mobile) {
-      heroPos.set(0, 3.4, 13.5);
-      heroLook.set(0, 1.4, -0.6);
+      heroPos.set(0, 2.9, 10.5); // closer, so Recy fills the top of a phone screen
+      heroLook.set(0.4, 1.5, -0.6);
     } else {
       heroPos.set(0, 2.5, 9.5);
       heroLook.set(0, 1.3, -0.4);
@@ -976,7 +979,7 @@ async function start() {
     }
     camera.position.copy(camPos);
     camera.lookAt(camLook);
-    frame(mobile ? 0.5 : framingX(s), mobile ? 0.3 : framingY(s));
+    frame(mobile ? 0.5 : framingX(s), mobile ? 0.13 : framingY(s)); // phones: keep Recy above the text panel
 
     renderer.render(scene, camera);
     if (first) canvas.classList.add('ready');

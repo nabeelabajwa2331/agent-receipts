@@ -254,13 +254,32 @@ h1 .hl { margin: 4px 0; }
 @keyframes pop { from { transform: scale(.4); opacity: 0; } }
 @keyframes burst { to { transform: translate(var(--dx), var(--dy)) rotate(var(--r)); opacity: 0; } }
 
+.touch-only { display: none; }
+@media (hover: none) {
+  .hover-only { display: none; }
+  .touch-only { display: inline; }
+}
+
 @media (max-width: 760px) {
   .nav nav a:not(.btn) { display: none; }
-  .chapter, .chapter.left, .chapter.right { justify-content: center; min-height: 170vh; }
-  .panel { margin-top: 52vh; top: auto; position: relative; padding: 22px 18px; }
-  .panel.hero { margin-top: 46vh; }
-  .chapter.center { min-height: 120vh; }
-  .panel.cta { margin-top: 56vh; }
+  /* Shorter chapters and panels that start sooner: less scrolling through empty dark scenes. */
+  /* Phones: content first, the 3D scene is background. Short gaps between chapters keep the
+     plane flight visible without long empty scrolling. */
+  .chapter, .chapter.left, .chapter.right { justify-content: center; min-height: 0; padding-bottom: 22vh; }
+  .panel { margin-top: 18vh; top: auto; position: relative; padding: 22px 18px; }
+  .panel.hero { margin-top: 96px; background: rgba(8, 10, 16, .72); }
+  .chapter.center { min-height: 0; padding-bottom: 12vh; }
+  .panel.cta { margin-top: 18vh; }
+  h1 { font-size: clamp(34px, 10vw, 44px); }
+  .panel h2 { font-size: clamp(28px, 8vw, 34px); }
+  /* The install command must always be readable in full. */
+  .install { flex-wrap: wrap; border-radius: 18px; padding: 12px 12px 12px 16px; }
+  .install code { white-space: normal; overflow-wrap: anywhere; font-size: 14px; flex-basis: 100%; }
+  .install .btn { width: 100%; justify-content: center; }
+  .steps li { flex-wrap: wrap; }
+  .steps code { white-space: normal; overflow-wrap: anywhere; font-size: 14px; }
+  .steps .btn { margin-left: 40px; }
+  .fine code { overflow-wrap: anywhere; }
 }
 
 @media (prefers-reduced-motion: reduce) {
