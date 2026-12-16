@@ -16,6 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { customCommands, customEnv, isTrusted, trustedSettings } from './trust.js';
 import { canPersist, loadState, saveState, writeLog, logDecision } from './state.js';
+import { detectPackageManager, scriptCommand } from './pm.js';
 
 const RAN_HINTS = {
   tests: /\b(test|jest|vitest|mocha|pytest|ava|tap)\b/i,
@@ -55,8 +56,10 @@ function folderCommands(cwd, dir) {
   const abs = dir ? join(cwd, dir) : cwd;
   const pkg = readJson(join(abs, 'package.json'));
   const scripts = (pkg && pkg.scripts) || {};
+  // Run scripts with the project's own package manager (pnpm-lock.yaml -> pnpm, ...); npm otherwise.
+  const manager = detectPackageManager(cwd, dir)?.manager;
   const run = (kind, name) => {
-    cmds[kind] = dir ? `npm --prefix "${dir}" run --silent ${name}` : `npm run --silent ${name}`;
+    cmds[kind] = scriptCommand(manager, dir, name);
     parts[kind] = [{ dir, script: name }];
   };
 

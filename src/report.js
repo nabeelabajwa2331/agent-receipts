@@ -9,6 +9,8 @@ export function summarize(results) {
 
 function repeatLine(r) {
   const c = r.correction;
+  // Detected from the project itself (lockfile), not from something the user said.
+  if (c.auto) return `${c.text}, but your ${r.tool} call used ${c.forbid}: \`${r.command}\`. Use ${c.prefer} instead.`;
   const why = c.prefer ? `used \`${c.forbid}\` instead of \`${c.prefer}\`` : `used \`${c.forbid}\` again`;
   return `you were told "${c.text}", but your ${r.tool} call ${why}.`;
 }

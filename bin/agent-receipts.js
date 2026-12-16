@@ -19,6 +19,7 @@ import {
 } from '../src/memory.js';
 import { customCommands, customEnv, trustedSettings, isTrusted, trust } from '../src/trust.js';
 import { readDecisions } from '../src/state.js';
+import { findWrongManager } from '../src/pm.js';
 import { computeStats, formatStats, formatDecisions } from '../src/stats.js';
 import { useColor } from '../src/color.js';
 
@@ -85,6 +86,15 @@ function check(text, cwd, commandsRun = null, transcript = {}, hookMode = false)
   return verifyClaims(claims, { cwd, commandsRun, runs, lastEditAt, since: turnStartedAt, config: loadConfig(cwd), hookMode });
 }
 
+// Mistakes the user corrected, plus installing with another package manager than the project's
+// (detected from its lockfile). One line per mistake: a typed "use pnpm instead of npm" wins.
+function allRepeats(cwd, actions) {
+  const typed = findRepeats(loadMemory(cwd), actions);
+  const auto = findWrongManager(cwd, actions, loadConfig(cwd)).filter(
+    (a) => !typed.some((u) => u.correction.forbid?.toLowerCase() === a.correction.forbid)
+  );
+  return [...typed, ...auto];
+}
 function cmdCheck(args) {
   const cwd = process.cwd();
   let text;
@@ -99,7 +109,7 @@ function cmdCheck(args) {
     text = args.join(' ') || readStdin();
   }
   const results = check(text, cwd, commands, transcript);
-  const repeats = findRepeats(loadMemory(cwd), actions);
+  const repeats = allRepeats(cwd, actions);
   console.log(formatReport(results, repeats, { color: useColor() }));
   process.exit(summarize(results).fail + repeats.length > 0 ? 1 : 0);
 }
@@ -134,7 +144,7 @@ function onStop(input, cwd) {
   const transcript = readTranscript(input.transcript_path);
   const { finalText, commands, actions } = transcript;
   const results = check(finalText, cwd, commands, transcript, true);
-  const repeats = findRepeats(loadMemory(cwd), actions);
+  const repeats = allRepeats(cwd, actions);
   if (results.length === 0 && repeats.length === 0) return;
   recordRepeats(cwd, repeats);
 

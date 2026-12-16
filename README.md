@@ -62,6 +62,15 @@ Type these in Claude Code. Recy answers from its own records, and the message ne
 | `*recy memory` | your saved corrections |
 | `*recy help` | this list |
 
+## The right package manager, automatically
+
+Recy reads which package manager your project uses (`pnpm-lock.yaml`, `yarn.lock`, `bun.lock`, `package-lock.json` or the `packageManager` field) and:
+
+- runs its own checks with it (`pnpm test`, not `npm run test`), falling back to npm if that manager isn't installed;
+- flags the agent when it installs with a different one, e.g. `npm install dotenv` in a pnpm project, without you having to say "use pnpm" first.
+
+Only installs are flagged (`npx tool` and `npm run x` aren't). Projects with no lockfile, or with two different ones, are left alone. Turn it off with `"enforcePackageManager": false` in `.receipts.json`.
+
 ## Mistake memory
 
 Corrections are saved from your prompts ("use pnpm instead of npm", "never import lodash"), or added by hand:
