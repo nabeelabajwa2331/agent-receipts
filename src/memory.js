@@ -8,10 +8,10 @@ import { spawnSync } from 'node:child_process';
 const VERBS =
   'use|using|call|calling|add|adding|import|importing|run|running|install|installing|write|writing|put|putting|create|creating|touch|touching|edit|editing|modify|modifying|delete|deleting';
 const NEGATION_RE = new RegExp(
-  `\\b(?:don'?t|do\\s+not|never|stop|quit|no\\s+more)\\s+(?:ever\\s+)?(?:${VERBS})\\b([^\\n]*)`,
+  `\\b(?:don'?t|do\\s+not|never|stop|quit|no\\s+more)\\s+(?:ever\\s+)?(${VERBS})\\b([^\\n]*)`,
   'i'
 );
-const AVOID_RE = /\bavoid\s+(?:using\s+)?([^\n]*)/i;
+const AVOID_RE = /\bavoid\s+(using\s+)?([^\n]*)/i;
 const USE_INSTEAD_RE = /\buse\s+(`[^`]+`|\S+)\s+instead\s+of\s+(`[^`]+`|\S+)/i;
 const INSTEAD_USE_RE = /\binstead\s+of\s+(`[^`]+`|\S+?),?\s+use\s+(`[^`]+`|\S+)/i;
 const STRONG_CORRECTION_RE =
@@ -22,25 +22,47 @@ function clean(term) {
   return term.replace(/^[`'"(]+|[`'".,;:!?)]+$/g, '').trim();
 }
 
-// Pick the forbidden term from the text after "don't use ...": a `backticked`
-// term if there is one, otherwise the first meaningful word.
-function termFrom(rest) {
+// Verbs whose object is the thing to avoid: "don't use axios", "never import lodash".
+// With other verbs ("stop running tests in watch mode") the word after the verb is usually not
+// the problem, so only `backticks` or code-shaped words become automatic rules.
+const RULE_VERBS = /^(?:use|using|import|importing|install|installing|call|calling|add|adding|avoid)$/i;
+const CODE_SHAPED = /[._/@$()]|[a-z][A-Z]/; // console.log, @acme/ui, useEffect, some_fn
+// After a bare term, only a clause end or a short prepositional tail is allowed: "don't use axios
+// in this project" names axios; "don't use the default export here" is about default exports.
+const AFTER_TERM =
+  /^(?:\s*$|\s*[,;:!?)]|\.\s|\.$|\s+(?:in|for|on|at|here|there|anymore|again|ever|please|instead|from|with|inside|within|when|unless|because|anywhere|any\s+more)\b)/i;
+
+// Pick the forbidden term from the text after "don't use ...". Issue #2: this used to skip
+// filler words and take the next word, whatever it was ("never use any in TypeScript" -> "in").
+// Now: a `backticked` term wins; otherwise only the word right after the verb, and only when it
+// clearly names the thing. null means "save it as a reminder, but don't flag anything".
+function termFrom(rest, verb) {
   const tick = rest.match(/`([^`]+)`/);
   if (tick) return tick[1].trim();
-  const words = rest.trim().split(/\s+/).map(clean).filter(Boolean);
-  const word = words.find((w) => !STOPWORDS.has(w.toLowerCase()));
-  return word && word.length >= 2 ? word : null;
+  const m = rest.match(/^\s*(?:(?:the|a|an)\s+)?([^\s,;:!?)]+)([\s\S]*)$/i);
+  if (!m) return null;
+  const word = clean(m[1]);
+  if (!word || word.length < 2 || STOPWORDS.has(word.toLowerCase())) return null;
+  if (CODE_SHAPED.test(word)) return word;
+  if (!RULE_VERBS.test(verb)) return null;
+  return AFTER_TERM.test(m[2]) ? word : null;
 }
 
+// { prefer?, forbid } = an automatic rule; {} = a correction kept as a reminder only; null = none.
 export function extractRule(text) {
   let m = text.match(USE_INSTEAD_RE);
   if (m) return { prefer: clean(m[1]), forbid: clean(m[2]) };
   m = text.match(INSTEAD_USE_RE);
   if (m) return { forbid: clean(m[1]), prefer: clean(m[2]) };
-  m = text.match(NEGATION_RE) || text.match(AVOID_RE);
+  m = text.match(NEGATION_RE);
   if (m) {
-    const forbid = termFrom(m[1]);
-    if (forbid) return { forbid };
+    const forbid = termFrom(m[2], m[1]);
+    return forbid ? { forbid } : {};
+  }
+  m = text.match(AVOID_RE);
+  if (m) {
+    const forbid = termFrom(m[2], m[1] ? 'using' : 'avoid');
+    return forbid ? { forbid } : {};
   }
   return null;
 }
@@ -133,13 +155,25 @@ function countTerm(text, term) {
   return (text.match(new RegExp(start + escapeRe(term) + end, 'gi')) || []).length;
 }
 
+// Issue #3: writing about a thing isn't using it. Prose files are written for people (a README's
+// "npm install @acme/lib" is for the package's users), and echo/printf text or a commit message
+// only prints or records words. Only the rest counts as the agent using the forbidden term.
+const PROSE_FILE = /\.(?:md|mdx|markdown|txt|rst|adoc)$|(?:^|[\\/])(?:CHANGELOG|LICENSE|NOTICE|AUTHORS)(?:\.[^\\/]*)?$/i;
+const SAYS_ONLY =
+  /(?:^|&&|\|\||[;|\n])\s*(?:echo|printf)\b[^\n;&|]*|\s(?:-m|--message)(?:=|\s+)(?:"(?:[^"\\]|\\.)*"|'[^']*'|\S+)/g;
+
+function usedText(action) {
+  if (action.file && PROSE_FILE.test(action.file)) return '';
+  return action.tool === 'Bash' ? (action.added || '').replace(SAYS_ONLY, ' ') : action.added;
+}
+
 // A repeat = the agent's commands/edits this turn introduced a forbidden term.
 // Edits that only remove or keep existing occurrences don't count.
 export function findRepeats(memory, actions) {
   const repeats = [];
   for (const c of memory.corrections) {
     if (!c.forbid) continue;
-    const hit = actions.find((a) => countTerm(a.added, c.forbid) > countTerm(a.removed, c.forbid));
+    const hit = actions.find((a) => countTerm(usedText(a), c.forbid) > countTerm(a.removed, c.forbid));
     if (hit) repeats.push({ correction: c, tool: hit.tool });
   }
   return repeats;

@@ -202,7 +202,20 @@ const normDir = (d) => d.replace(/\\/g, '/').replace(/^\.\/?/, '').replace(/\/+$
 const SCRIPT_RUN =
   /^(?:cd\s+"?([^"&;|]+?)"?\s*&&\s*)?(?:npm|pnpm|yarn|bun)\s+(?:(?:--prefix|--dir|-C|--cwd)\s+"?([^"\s]+)"?\s+)?(?:run(?:-script)?\s+)?(?:--silent\s+|-s\s+)?([\w:.-]+)\s*$/i;
 
-const HIDES_EXIT_CODE = /(?<![|&>])\|(?!\|)|\|\||;|&\s*$|(?<![&>\d])&(?![&>])/;
+// A command that really runs tests: the test runner is the program being run (after an optional
+// `cd dir &&` and VAR=value settings). "npm test -- -t parser", "npx vitest run parser",
+// "pytest tests/test_parser.py", "cd server && go test ./parser/..." count; "ls test",
+// "cat test/parser.js" or "grep vitest package.json" only mention tests and don't.
+// (RAN_HINTS stays loose: it only drives the "said this without running a check" note.)
+const RUNS_TESTS = new RegExp(
+  String.raw`^\s*(?:cd\s+(?:"[^"]+"|\S+)\s*&&\s*)?(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*` +
+    String.raw`(?:(?:npx|bunx|pnpm\s+(?:exec|dlx)|yarn\s+exec)\s+)?` +
+    String.raw`(?:(?:npm|pnpm|yarn|bun)\s+(?:run(?:-script)?\s+)?(?:--silent\s+|-s\s+)?test\b|vitest|jest|mocha|ava|tap|` +
+    String.raw`pytest|python3?\s+-m\s+pytest|go\s+test|cargo\s+test|make\s+(?:test|check))\b`,
+  'i'
+);
+
+const HIDES_EXIT_CODE =/(?<![|&>])\|(?!\|)|\|\||;|&\s*$|(?<![&>\d])&(?![&>])/;
 
 export function parseScriptRun(command) {
   // `2>&1` only merges output streams; the exit code is unchanged.
@@ -246,32 +259,68 @@ const ENV_FAILURE =
 const TEST_PROCESS =
   /\b(?:vitest|jest|mocha|pytest|ava|playwright\s+test|cypress\s+run|go\s+test|cargo\s+test)\b|(?:^|[\\/\s"])(?:npm|pnpm|yarn|bun)(?:\.cmd|\.js)?"?\s+(?:run\s+)?(?:--silent\s+)?test\b/i;
 
+// "05:06", "02:03:04", "1-02:03:04" (ps etime) -> seconds.
+export function elapsedSeconds(etime) {
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec((etime || '').trim());
+  if (!m) return null;
+  const [, d = 0, h = 0, min, s] = m;
+  return ((Number(d) * 24 + Number(h)) * 60 + Number(min)) * 60 + Number(s);
+}
+
+// Every process: pid, parent pid, command line and age in seconds (null if unknown).
 function processTable() {
-  const r =
-    process.platform === 'win32'
-      ? spawnSync(
-          'powershell',
-          ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.CommandLine)" }'],
-          { encoding: 'utf8', timeout: 20000, windowsHide: true }
-        )
-      : spawnSync('ps', ['-Ao', 'pid=,ppid=,args='], { encoding: 'utf8', timeout: 10000 });
+  const win = process.platform === 'win32';
+  const r = win
+    ? spawnSync(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-Command',
+          'Get-CimInstance Win32_Process | ForEach-Object { $age = if ($_.CreationDate) { [int]((Get-Date) - $_.CreationDate).TotalSeconds } else { "" }; "$($_.ProcessId)`t$($_.ParentProcessId)`t$age`t$($_.CommandLine)" }'],
+        { encoding: 'utf8', timeout: 20000, windowsHide: true }
+      )
+    : spawnSync('ps', ['-Ao', 'pid=,ppid=,etime=,args='], { encoding: 'utf8', timeout: 10000 });
   if (r.status !== 0 || !r.stdout) return null;
   return r.stdout
     .split('\n')
-    .map((l) => (process.platform === 'win32' ? l.split('\t') : l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)?.slice(1)))
-    .filter((p) => p && p.length >= 3)
-    .map(([pid, ppid, cmd]) => ({ pid: Number(pid), ppid: Number(ppid), cmd: (cmd || '').trim() }));
+    .map((l) => (win ? l.split('\t') : l.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/)?.slice(1)))
+    .filter((p) => p && p.length >= 4)
+    .map(([pid, ppid, age, cmd]) => ({
+      pid: Number(pid),
+      ppid: Number(ppid),
+      age: win ? (age === '' ? null : Number(age)) : elapsedSeconds(age),
+      cmd: (cmd || '').trim(),
+    }));
+}
+
+// Issue #5: a test runner in watch mode never finishes, so waiting for it made every stop take
+// 90s and end "unverified". A watcher is either explicit (--watch, --watchAll, `vitest watch`,
+// ptw) or a plain `vitest` (watch mode by default in a terminal) that was already running before
+// this turn started. A plain `vitest` started during the turn is probably the agent's own run,
+// about to finish, so Recy still waits for it. `jest -w 4` means --maxWorkers, not watch.
+const WATCH_FLAG = /\s--watch(?:All)?\b(?!(?:=|\s+)false)|\b(?:ptw|pytest-watch)\b|\bvitest(?:\.m?js)?"?\s+(?:watch|dev)\b/i;
+const VITEST_DEFAULT = /\bvitest(?:\.m?js)?"?(?![^\n]*\s(?:run|--run|bench)\b)/i;
+
+export function isWatcher(proc, since = null, nowMs = Date.now()) {
+  if (WATCH_FLAG.test(proc.cmd)) return true;
+  const startedAt = proc.age == null ? null : nowMs - proc.age * 1000;
+  return since != null && startedAt != null && startedAt < since && VITEST_DEFAULT.test(proc.cmd);
 }
 
 // Another test run in progress (not Recy itself or anything that launched it).
-function otherTestRun(cwd) {
+function otherTestRun(cwd, since = null) {
   const table = processTable();
   if (!table) return null;
   const byPid = new Map(table.map((p) => [p.pid, p]));
   const ancestors = new Set();
   for (let p = byPid.get(process.pid); p && !ancestors.has(p.pid); p = byPid.get(p.ppid)) ancestors.add(p.pid);
   ancestors.add(process.pid);
-  const candidates = table.filter((p) => !ancestors.has(p.pid) && TEST_PROCESS.test(p.cmd) && !/agent-receipts|\brecy\b/i.test(p.cmd));
+  // Watchers and what launched them (`npm test` running `vitest`) are never waited for.
+  const ignore = new Set();
+  for (const w of table.filter((p) => isWatcher(p, since))) {
+    for (let p = w, hops = 0; p && hops < 5 && !ancestors.has(p.pid); p = byPid.get(p.ppid), hops++) ignore.add(p.pid);
+  }
+  const candidates = table.filter(
+    (p) => !ancestors.has(p.pid) && !ignore.has(p.pid) && TEST_PROCESS.test(p.cmd) && !/agent-receipts|\brecy\b/i.test(p.cmd)
+  );
   return candidates.find((p) => belongsToProject(p, byPid, resolve(cwd))) || null;
 }
 
@@ -455,7 +504,8 @@ export function verifyClaims(
 
   function reusable(plan, kind, scoped) {
     if (!fresh.length) return null;
-    if (scoped && !plan.scope.target) return fresh.findLast((r) => RAN_HINTS[kind].test(r.command)) || null;
+    // Proof must be a command that really runs tests (issue #1: `ls test` used to count).
+    if (scoped && !plan.scope.target) return kind === 'tests' ? fresh.findLast((r) => RUNS_TESTS.test(r.command)) || null : null;
     const cmd = plan.cmds[kind];
     const exact = fresh.findLast((r) => r.command.trim() === cmd);
     if (exact) return exact;
@@ -475,11 +525,11 @@ export function verifyClaims(
       return (session[cmd] = { ...cached, cached: true });
     }
     if (hookMode && kind === 'tests' && waitMs > 0) {
-      let other = otherTestRun(cwd);
+      let other = otherTestRun(cwd, since);
       const until = Math.min(deadline - 5000, now() + waitMs);
       while (other && now() < until) {
         sleep(3000);
-        other = otherTestRun(cwd);
+        other = otherTestRun(cwd, since);
       }
       if (other) {
         return (session[cmd] = {

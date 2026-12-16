@@ -114,15 +114,18 @@ function onPrompt(input, cwd) {
     console.log(JSON.stringify({ decision: 'block', reason: chatAnswer(chat[1], cwd) }));
     return;
   }
-  if (isCorrection(prompt)) addCorrection(cwd, prompt);
-  const memory = loadMemory(cwd);
-  if (memory.corrections.length === 0) return;
-  const context = memoryContext(memory, { shared: isMemoryShared(cwd) });
-  if (context) {
-    console.log(
-      JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context } })
-    );
+  const out = {};
+  const saved = isCorrection(prompt) ? addCorrection(cwd, prompt) : null;
+  // Always say what was saved, so a wrong rule is noticed (and undone) right away.
+  if (saved) {
+    out.systemMessage = saved.forbid
+      ? `🧾 Recy saved correction #${saved.id} and will flag \`${saved.forbid}\` if the agent adds it again. Wrong? Run: npx @agentreceipts/recy forget ${saved.id}`
+      : `🧾 Recy saved correction #${saved.id} as a reminder for the agent (no term to check automatically). Tip: put the exact word in \`backticks\` to have it flagged.`;
   }
+  const memory = loadMemory(cwd);
+  const context = memory.corrections.length ? memoryContext(memory, { shared: isMemoryShared(cwd) }) : null;
+  if (context) out.hookSpecificOutput = { hookEventName: 'UserPromptSubmit', additionalContext: context };
+  if (Object.keys(out).length) console.log(JSON.stringify(out));
 }
 
 // Stop: verify claims and check for repeated mistakes.

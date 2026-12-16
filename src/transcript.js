@@ -82,6 +82,8 @@ export function parseTranscript(jsonl) {
       // What this tool call introduced vs. replaced (Bash, Write, Edit, MultiEdit, NotebookEdit).
       actions.push({
         tool: block.name,
+        // which file was written, so prose (README, CHANGELOG...) can be told apart from code
+        file: [i.file_path, i.notebook_path].find((p) => typeof p === 'string') || null,
         added: strings([i.command, i.content, i.new_string, i.new_source, ...edits.map((x) => x.new_string)]),
         removed: strings([i.old_string, ...edits.map((x) => x.old_string)]),
       });

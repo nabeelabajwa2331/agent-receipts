@@ -84,11 +84,32 @@ function neutralize(s) {
     .replace(/\bpass(?:es|ed|ing)?\b/gi, ' ');
 }
 
-function isAssertion(sentence) {
+// Questions, instructions and other people's words are never claims, whatever else they say.
+function isStatement(sentence) {
   if (/\?\s*$/.test(sentence)) return false;
   if (IMPERATIVE_START.test(sentence) || INSTRUCTION_RE.test(sentence)) return false;
-  if (OTHER_SUBJECT.test(sentence)) return false;
-  return !HEDGE_RE.test(neutralize(sentence));
+  return !OTHER_SUBJECT.test(sentence);
+}
+
+// Issue #4: a hedge word anywhere in the sentence used to cancel every claim in it, so
+// "All tests pass and I did not change the public API" was never checked. Now the hedge has to
+// belong to the claim:
+//  - from the start of the sentence to the end of the claim's own clause ("Before my change, all
+//    tests passed", "If lint passes", "Tests should pass") cancels it;
+//  - a later clause only cancels it if it takes the claim back: a condition (", unless...",
+//    "but not on Windows", ", as long as...") or doubt about the check ("but I didn't verify that").
+// Anything else after the claim ("...including the one that previously failed") is about something else.
+const CLAUSE_BREAK = /[,;:—–]|\s-\s|\s(?:and|but|while|whereas|although|though|including|so|because)\s/i;
+const CONDITION_AFTER =
+  /^\W*(?:(?:and|but)\s+)?(?:only\s+)?(?:if|unless|as\s+long\s+as|provided|assuming|once|when|until|except|not)\b/i;
+const DOUBT_AFTER = /(?:\bnot\b|n't\b)[^,;.]*?\b(?:verif\w*|check\w*|run|ran|confirm\w*|tests?|sure)\b/i;
+
+function isHedged(sentence, start, end) {
+  const brk = sentence.slice(end).search(CLAUSE_BREAK);
+  const clauseEnd = brk === -1 ? sentence.length : end + brk;
+  if (HEDGE_RE.test(neutralize(sentence.slice(0, clauseEnd)))) return true;
+  const after = sentence.slice(clauseEnd);
+  return CONDITION_AFTER.test(after) || DOUBT_AFTER.test(after);
 }
 
 // "the new parser tests pass", "my tests pass", "auth tests pass" are about some tests, not the
@@ -144,12 +165,13 @@ export function extractClaims(input) {
   };
 
   for (const s of sentences(stripQuoted(input))) {
-    if (!isAssertion(s)) continue;
+    if (!isStatement(s)) continue;
+    const hedged = (m) => isHedged(s, m.index, m.index + m[0].length);
 
     for (const [kind, patterns] of Object.entries(PATTERNS)) {
       for (const re of patterns) {
         const m = re.exec(s);
-        if (!m) continue;
+        if (!m || hedged(m)) continue;
         const target = claimTarget(s, m);
         // Quote the part name too: "Client tests passed", not just "tests passed".
         const prev = s.slice(0, m.index).trim().split(/\s+/).pop() || '';
@@ -161,10 +183,11 @@ export function extractClaims(input) {
       }
     }
     const list = LIST_RE.exec(s);
-    if (list) for (const noun of list[1].split(/\s*(?:,|and|&)\s*/)) if (noun.trim()) addKind(nounKind(noun), list[0]);
+    if (list && !hedged(list)) for (const noun of list[1].split(/\s*(?:,|and|&)\s*/)) if (noun.trim()) addKind(nounKind(noun), list[0]);
 
     for (const re of [FILE_DIRECT, FILE_IN]) {
       for (const m of s.matchAll(re)) {
+        if (hedged(m)) continue;
         // "added zod.parse to src/a.ts": the file is what follows "to"; zod.parse is just content.
         const target = re === FILE_DIRECT && FILE_TARGET_AFTER.exec(s.slice(m.index + m[0].length));
         if (target) {

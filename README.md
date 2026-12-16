@@ -84,6 +84,8 @@ npx @agentreceipts/recy forget 1
 }
 ```
 
+Recy waits up to `waitForOtherRunsSeconds` (default 90) for another test run in the same project to finish before starting its own. Watch-mode runners (`--watch`, or a `vitest` left running) are skipped automatically; set it to `0` to turn the wait off.
+
 Custom `commands` and `env` only take effect after you approve them with `npx @agentreceipts/recy trust --yes`, because a cloned repo could put anything there. If the file contains a password, add it to `.gitignore`.
 
 ## Other agents and CI
