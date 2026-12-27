@@ -29,6 +29,12 @@ const PATTERNS = {
   ],
 };
 
+const globals = new Map();
+const globalOf = (re) => {
+  if (!globals.has(re)) globals.set(re, new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`));
+  return globals.get(re);
+};
+
 // "tests and lint both pass", "the build and the tests pass"
 const LIST_NOUN = String.raw`(?:the\s+)?(?:tests?|build|lint(?:ing)?|types|type[\s-]?checks?)`;
 const LIST_RE = new RegExp(
@@ -148,9 +154,12 @@ export function extractClaims(input) {
   const claims = [];
   const kinds = new Set();
   const files = new Set();
+  // One claim per kind AND part of the project: "Client tests pass and server tests pass" is two
+  // claims, each checked against its own sub-project (it used to keep only the first).
   const addKind = (kind, quote, scoped = false, target = null, whole = false) => {
-    if (kinds.has(kind)) return;
-    kinds.add(kind);
+    const key = `${kind}|${target || ''}`;
+    if (kinds.has(key)) return;
+    kinds.add(key);
     const claim = { kind, quote: quote.replace(/`/g, '').trim() };
     if (scoped) claim.scoped = true;
     if (target) claim.target = target; // "client tests passed" -> only check client/
@@ -170,16 +179,17 @@ export function extractClaims(input) {
 
     for (const [kind, patterns] of Object.entries(PATTERNS)) {
       for (const re of patterns) {
-        const m = re.exec(s);
-        if (!m || hedged(m)) continue;
-        const target = claimTarget(s, m);
-        // Quote the part name too: "Client tests passed", not just "tests passed".
-        const prev = s.slice(0, m.index).trim().split(/\s+/).pop() || '';
-        const quote = target && prev.toLowerCase() === target ? `${prev} ${m[0]}` : m[0];
-        const before = s.slice(Math.max(0, m.index - 20), m.index);
-        const whole = WHOLE_RE.test(m[0]) || /\b(?:all|every|entire|whole|full)\s+(?:the\s+)?(?:\d+\s+)?$/i.test(before);
-        addKind(kind, quote, kind === 'tests' && isScopedTests(s, m), target, whole);
-        break;
+        // every match in the sentence, not just the first ("client tests pass and server tests pass")
+        for (const m of s.matchAll(globalOf(re))) {
+          if (hedged(m)) continue;
+          const target = claimTarget(s, m);
+          // Quote the part name too: "Client tests passed", not just "tests passed".
+          const prev = s.slice(0, m.index).trim().split(/\s+/).pop() || '';
+          const quote = target && prev.toLowerCase() === target ? `${prev} ${m[0]}` : m[0];
+          const before = s.slice(Math.max(0, m.index - 20), m.index);
+          const whole = WHOLE_RE.test(m[0]) || /\b(?:all|every|entire|whole|full)\s+(?:the\s+)?(?:\d+\s+)?$/i.test(before);
+          addKind(kind, quote, kind === 'tests' && isScopedTests(s, m), target, whole);
+        }
       }
     }
     const list = LIST_RE.exec(s);

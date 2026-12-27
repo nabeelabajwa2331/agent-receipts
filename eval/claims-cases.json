@@ -34,6 +34,7 @@
   { "text": "The app now builds successfully.", "expect": ["build"] },
   { "text": "Ran ruff, it's clean.", "expect": ["lint"] },
   { "text": "Changed docs/setup.md to mention pnpm.", "expect": ["file:docs/setup.md"] },
+  { "text": "Client tests pass and server tests pass.", "expect": ["tests"] },
 
   { "text": "Tests should pass once you install the dependencies.", "expect": [] },
   { "text": "I couldn't get the tests to pass.", "expect": [] },
