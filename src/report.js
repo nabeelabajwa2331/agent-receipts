@@ -1,10 +1,10 @@
 import { palette } from './color.js';
 
-const ICON = { pass: '✅', fail: '❌', unverified: '⚠️' };
+const ICON = { pass: '✅', fail: '❌', unverified: '⚠️', admitted: '📝' };
 
 export function summarize(results) {
   const count = (s) => results.filter((r) => r.status === s).length;
-  return { pass: count('pass'), fail: count('fail'), unverified: count('unverified') };
+  return { pass: count('pass'), fail: count('fail'), unverified: count('unverified'), admitted: count('admitted') };
 }
 
 function repeatLine(r) {
@@ -23,8 +23,9 @@ export function formatReport(results, repeats = [], { color = false } = {}) {
   const c = palette(color);
   if (results.length === 0 && repeats.length === 0) return c.dim('🧾 Recy: no verifiable claims found.');
   const s = summarize(results);
-  const lines = [c.bold(c.lime(`🧾 Recy: ${s.pass} verified, ${s.fail} false, ${s.unverified} unverified`))];
-  const head = { pass: (t) => c.bold(c.lime(t)), fail: (t) => c.bold(c.coral(t)), unverified: (t) => c.bold(c.sun(t)) };
+  const admitted = s.admitted ? `, ${s.admitted} admitted failure${s.admitted > 1 ? 's' : ''}` : '';
+  const lines = [c.bold(c.lime(`🧾 Recy: ${s.pass} verified, ${s.fail} false, ${s.unverified} unverified${admitted}`))];
+  const head = { pass: (t) => c.bold(c.lime(t)), fail: (t) => c.bold(c.coral(t)), unverified: (t) => c.bold(c.sun(t)), admitted: (t) => c.bold(c.sky(t)) };
   for (const r of results) {
     lines.push(head[r.status](`${ICON[r.status]} "${r.claim.quote}"`));
     for (const [i, line] of r.detail.split('\n').entries()) {

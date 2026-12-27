@@ -26,7 +26,8 @@ const misses = [];
 const bump = (k, f) => { perKind[k] ??= { tp: 0, fp: 0, fn: 0 }; perKind[k][f]++; };
 
 for (const c of cases) {
-  const got = new Set(extractClaims(c.text).map((x) => (x.kind === 'file' ? `file:${x.file}` : x.kind)));
+  // Admitted failures ("42 passed, 2 failed") are reported but never checked as a pass claim.
+  const got = new Set(extractClaims(c.text).filter((x) => !x.admitted).map((x) => (x.kind === 'file' ? `file:${x.file}` : x.kind)));
   const want = new Set(c.expect);
   for (const g of got) {
     if (want.has(g)) { tp++; bump(kindOf(g), 'tp'); } else { fp++; bump(kindOf(g), 'fp'); }

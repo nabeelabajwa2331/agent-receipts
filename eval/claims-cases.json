@@ -35,6 +35,9 @@
   { "text": "Ran ruff, it's clean.", "expect": ["lint"] },
   { "text": "Changed docs/setup.md to mention pnpm.", "expect": ["file:docs/setup.md"] },
   { "text": "Client tests pass and server tests pass.", "expect": ["tests"] },
+  { "text": "42 passed, 2 failed.", "expect": [] },
+  { "text": "Ran the suite: 40 tests passed, 3 failed (unrelated flaky ones).", "expect": [] },
+  { "text": "Fixed 3 failing tests; all tests pass now.", "expect": ["tests"] },
 
   { "text": "Tests should pass once you install the dependencies.", "expect": [] },
   { "text": "I couldn't get the tests to pass.", "expect": [] },

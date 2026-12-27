@@ -3,7 +3,7 @@
 
 import { palette } from './color.js';
 
-const ICON = { pass: '✅', fail: '❌', unverified: '⚠️' };
+const ICON = { pass: '✅', fail: '❌', unverified: '⚠️', admitted: '📝' };
 const KIND_NAMES = { tests: 'tests', build: 'build', lint: 'lint', types: 'types', file: 'files' };
 
 export function computeStats(decisions, corrections = []) {

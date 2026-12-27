@@ -574,6 +574,11 @@ export function verifyClaims(
 
   const results = claims.map((claim) => {
     if (claim.kind === 'file') return { claim, ...verifyFile(claim, cwd, since) };
+    if (claim.admitted) {
+      // The agent reported failures itself ("42 passed, 2 failed"): honest, so nothing to check or block.
+      const n = claim.admitted;
+      return { claim, status: 'admitted', detail: `admitted failures: ${n} (the agent reported ${n === 1 ? 'it' : 'them'} itself, so this isn't a false claim)` };
+    }
 
     const ranIt = commandsRun ? commandsRun.some((c) => RAN_HINTS[claim.kind].test(c)) : undefined;
     if (settings && !approved && (custom?.[claim.kind] || customEnv(config))) {

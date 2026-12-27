@@ -143,6 +143,18 @@ function claimTarget(sentence, match) {
   return prev.toLowerCase();
 }
 
+// "42 passed, 2 failed", "3 failing", "2 errors": the sentence admits failures (count > 0).
+// "fixed 3 failing tests" or "resolved 2 errors" is good news, so it doesn't count.
+const FAIL_COUNT = /\b([1-9]\d*)\s+(?:(?:tests?|specs?|suites?)\s+)?(?:failed|failing|failures?|errors?)\b/gi;
+function admittedFailures(sentence) {
+  let total = 0;
+  for (const m of sentence.matchAll(FAIL_COUNT)) {
+    if (/\b(?:fix(?:ed|es)?|resolv\w*|repair\w*)\s+(?:the\s+|all\s+)?$/i.test(sentence.slice(Math.max(0, m.index - 20), m.index))) continue;
+    total += Number(m[1]);
+  }
+  return total;
+}
+
 function cleanFile(raw) {
   const file = raw.replace(/[.,:;)]+$/, '');
   if (/^v?\d+(\.\d+)*$/.test(file) || /^https?:/i.test(file)) return null; // versions, URLs
@@ -166,6 +178,14 @@ export function extractClaims(input) {
     if (whole) claim.whole = true; // "all tests pass" -> check every part of the project
     claims.push(claim);
   };
+  const addAdmitted = (count, sentence, target) => {
+    const key = `admitted|${target || ''}`;
+    if (kinds.has(key)) return;
+    kinds.add(key);
+    const claim = { kind: 'tests', admitted: count, quote: sentence.replace(/`/g, '').trim().slice(0, 120) };
+    if (target) claim.target = target;
+    claims.push(claim);
+  };
   const addFile = (raw, quote) => {
     const file = cleanFile(raw);
     if (!file || files.has(file)) return;
@@ -177,12 +197,20 @@ export function extractClaims(input) {
     if (!isStatement(s)) continue;
     const hedged = (m) => isHedged(s, m.index, m.index + m[0].length);
 
+    const failures = admittedFailures(s);
+
     for (const [kind, patterns] of Object.entries(PATTERNS)) {
       for (const re of patterns) {
         // every match in the sentence, not just the first ("client tests pass and server tests pass")
         for (const m of s.matchAll(globalOf(re))) {
-          if (hedged(m)) continue;
           const target = claimTarget(s, m);
+          // "42 passed, 2 failed" is an honest partial result, not a claim that everything passes.
+          // Checked before hedges: "failing" in "except 1 failing test" would otherwise hide it.
+          if (kind === 'tests' && failures) {
+            addAdmitted(failures, s, target);
+            continue;
+          }
+          if (hedged(m)) continue;
           // Quote the part name too: "Client tests passed", not just "tests passed".
           const prev = s.slice(0, m.index).trim().split(/\s+/).pop() || '';
           const quote = target && prev.toLowerCase() === target ? `${prev} ${m[0]}` : m[0];
@@ -193,7 +221,14 @@ export function extractClaims(input) {
       }
     }
     const list = LIST_RE.exec(s);
-    if (list && !hedged(list)) for (const noun of list[1].split(/\s*(?:,|and|&)\s*/)) if (noun.trim()) addKind(nounKind(noun), list[0]);
+    if (list && !hedged(list)) {
+      for (const noun of list[1].split(/\s*(?:,|and|&)\s*/)) {
+        if (!noun.trim()) continue;
+        const kind = nounKind(noun);
+        if (kind === 'tests' && failures) addAdmitted(failures, s, null);
+        else addKind(kind, list[0]);
+      }
+    }
 
     for (const re of [FILE_DIRECT, FILE_IN]) {
       for (const m of s.matchAll(re)) {
