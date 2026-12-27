@@ -3,14 +3,14 @@
 
 import { palette } from './color.js';
 
-const ICON = { pass: '✅', fail: '❌', unverified: '⚠️', admitted: '📝' };
+const ICON = { pass: '✅', fail: '❌', unverified: '⚠️', admitted: '📝', suspicious: '🕵️' };
 const KIND_NAMES = { tests: 'tests', build: 'build', lint: 'lint', types: 'types', file: 'files' };
 
 export function computeStats(decisions, corrections = []) {
   const count = (list, status) => list.filter((d) => d.status === status).length;
   const byKind = {};
   for (const d of decisions) {
-    byKind[d.kind] ??= { pass: 0, fail: 0, unverified: 0 };
+    byKind[d.kind] ??= { pass: 0, fail: 0, unverified: 0, suspicious: 0 };
     if (byKind[d.kind][d.status] !== undefined) byKind[d.kind][d.status]++;
   }
   const today = new Date().toDateString();
@@ -20,6 +20,7 @@ export function computeStats(decisions, corrections = []) {
     pass: count(decisions, 'pass'),
     fail: count(decisions, 'fail'),
     unverified: count(decisions, 'unverified'),
+    suspicious: count(decisions, 'suspicious'),
     reused: decisions.filter((d) => d.reused || d.cached).length,
     today: { total: todays.length, fail: count(todays, 'fail') },
     byKind,
@@ -46,6 +47,7 @@ export function formatStats(s, { color = false } = {}) {
     .map(([k, v]) => `${KIND_NAMES[k] || k} ${v.pass}✅ ${v.fail}❌${v.unverified ? ` ${v.unverified}⚠️` : ''}`)
     .join(' · ');
   if (kinds) lines.push(`   By type: ${kinds}`);
+  if (s.suspicious) lines.push(c.sun(`   ${ICON.suspicious} Tampering caught: ${s.suspicious} (tests skipped, removed or weakened to pass)`));
   if (s.repeats) lines.push(c.sun(`   🔁 Repeated mistakes caught: ${s.repeats}`));
   if (s.reused) lines.push(c.sky(`   ⚡ ${s.reused} checks answered without re-running (agent's own run, or unchanged code).`));
   if (s.lastCaught.length) {

@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { customCommands, customEnv, isTrusted, trustedSettings } from './trust.js';
 import { canPersist, loadState, saveState, writeLog, logDecision } from './state.js';
 import { detectPackageManager, scriptCommand } from './pm.js';
+import { detectTampering, passingCount, describeFinding } from './tamper.js';
 
 const RAN_HINTS = {
   tests: /\b(test|jest|vitest|mocha|pytest|ava|tap)\b/i,
@@ -478,7 +479,9 @@ function verifyFile(claim, cwd, since = null) {
 //   hookMode     running as the Claude Code hook: check for other test runs, cache, log decisions.
 export function verifyClaims(
   claims,
-  { cwd, commandsRun = null, runs = null, lastEditAt = -1, since = null, config = {}, now = Date.now, hookMode = false, persist }
+  // actions: this turn's edits/commands from the transcript (tamper checks only look at those);
+  // without them, tamper checks use the git diff against `base`.
+  { cwd, commandsRun = null, runs = null, lastEditAt = -1, since = null, config = {}, now = Date.now, hookMode = false, persist, actions = null, base = 'HEAD' }
 ) {
   const settings = trustedSettings(config);
   const approved = settings && isTrusted(cwd, settings);
@@ -556,6 +559,14 @@ export function verifyClaims(
       r = second;
     }
     const log = r.ok ? null : writeLog(cwd, save, kind, cmd, r.exitCode, r.output);
+    // Fewer passing tests than Recy's last run of this command, on different code: tests may have
+    // been removed or skipped to make the suite pass.
+    const passCount = r.ok && kind === 'tests' ? passingCount(r.output) : null;
+    const previous = state.results[cmd];
+    const fewer =
+      passCount != null && previous && previous.key !== key && previous.passCount != null && passCount < previous.passCount
+        ? { from: previous.passCount, to: passCount }
+        : null;
     const record = {
       ok: r.ok,
       exitCode: r.exitCode,
@@ -564,6 +575,8 @@ export function verifyClaims(
       retried,
       flakyNote,
       ms: r.ms,
+      passCount,
+      fewer,
       key: key || null,
       at: new Date().toISOString(),
     };
@@ -613,7 +626,10 @@ export function verifyClaims(
     if (r.skipped) return { claim, command: cmd, ranIt, status: 'unverified', detail: `Skipped \`${cmd}\`: the time limit for all checks ran out.` };
     const how = r.cached ? ' (same code as Recy\'s last check, so the earlier result was reused)' : '';
     if (r.ok) {
-      return { claim, command: cmd, ranIt, cached: r.cached, status: 'pass', detail: `\`${cmd}\` succeeded${how}.${r.flakyNote || ''}${scopeNote}` };
+      return {
+        claim, command: cmd, ranIt, cached: r.cached, status: 'pass', fewer: r.fewer, durationMs: r.ms,
+        detail: `\`${cmd}\` succeeded${how}.${r.flakyNote || ''}${scopeNote}`,
+      };
     }
     const failure = `\`${cmd}\` failed (exit code ${r.exitCode ?? 'timeout'})${how}${r.retried ? ', also on a second try' : ''}:\n${r.excerpt}${r.log ? `\nFull log: ${r.log}` : ''}`;
     if (scoped) {
@@ -626,12 +642,30 @@ export function verifyClaims(
     return { claim, command: cmd, ranIt, cached: r.cached, status: 'fail', detail: failure + scopeNote };
   });
 
+  // Tampering: a check that passes because the tests were weakened is "suspicious", with evidence.
+  const checkClaims = results.filter((r) => r.claim.kind !== 'file' && !r.claim.admitted);
+  const findings = checkClaims.length ? detectTampering(cwd, { actions, base, config }) : [];
+  for (const r of checkClaims) {
+    const evidence = findings.filter((f) => f.kind === r.claim.kind);
+    if (r.fewer) evidence.push({ type: 'fewer-tests', kind: 'tests', file: null, line: null, text: `${r.fewer.from} → ${r.fewer.to} passing` });
+    if (!evidence.length) continue;
+    r.tamper = evidence;
+    const lines = evidence.map((f) => `   • ${describeFinding(f)}`).join('\n');
+    if (r.status === 'pass') {
+      r.status = 'suspicious';
+      r.detail = `${r.detail}\nBut the check may have been weakened to pass:\n${lines}`;
+    } else {
+      r.detail = `${r.detail}\nAlso:\n${lines}`;
+    }
+  }
+
   if (save) {
     saveState(cwd, state);
     for (const r of results) {
       logDecision(cwd, {
         source: hookMode ? 'hook' : 'check', claim: r.claim.quote, kind: r.claim.kind, status: r.status, command: r.command,
-        reused: r.reused || undefined, cached: r.cached || undefined,
+        reused: r.reused || undefined, cached: r.cached || undefined, durationMs: r.durationMs,
+        tamper: r.tamper?.map((f) => ({ type: f.type, file: f.file, line: f.line })),
       });
     }
   }

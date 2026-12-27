@@ -164,7 +164,8 @@ const SAYS_ONLY =
 
 function usedText(action) {
   if (action.file && PROSE_FILE.test(action.file)) return '';
-  return action.tool === 'Bash' ? (action.added || '').replace(SAYS_ONLY, ' ') : action.added;
+  // shell commands: Bash, or PowerShell on Windows
+  return action.tool === 'Bash' || action.tool === 'PowerShell' ? (action.added || '').replace(SAYS_ONLY, ' ') : action.added;
 }
 
 // A repeat = the agent's commands/edits this turn introduced a forbidden term.

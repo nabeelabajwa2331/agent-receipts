@@ -1,10 +1,19 @@
 import { palette } from './color.js';
 
-const ICON = { pass: '✅', fail: '❌', unverified: '⚠️', admitted: '📝' };
+const ICON = { pass: '✅', fail: '❌', unverified: '⚠️', admitted: '📝', suspicious: '🕵️' };
 
 export function summarize(results) {
   const count = (s) => results.filter((r) => r.status === s).length;
-  return { pass: count('pass'), fail: count('fail'), unverified: count('unverified'), admitted: count('admitted') };
+  return {
+    pass: count('pass'), fail: count('fail'), unverified: count('unverified'),
+    admitted: count('admitted'), suspicious: count('suspicious'),
+  };
+}
+
+// Claims that send the agent back: false ones, and ones that only pass because the tests were weakened.
+export function problemCount(results) {
+  const s = summarize(results);
+  return s.fail + s.suspicious;
 }
 
 function repeatLine(r) {
@@ -24,8 +33,12 @@ export function formatReport(results, repeats = [], { color = false } = {}) {
   if (results.length === 0 && repeats.length === 0) return c.dim('🧾 Recy: no verifiable claims found.');
   const s = summarize(results);
   const admitted = s.admitted ? `, ${s.admitted} admitted failure${s.admitted > 1 ? 's' : ''}` : '';
-  const lines = [c.bold(c.lime(`🧾 Recy: ${s.pass} verified, ${s.fail} false, ${s.unverified} unverified${admitted}`))];
-  const head = { pass: (t) => c.bold(c.lime(t)), fail: (t) => c.bold(c.coral(t)), unverified: (t) => c.bold(c.sun(t)), admitted: (t) => c.bold(c.sky(t)) };
+  const suspicious = s.suspicious ? `, ${s.suspicious} suspicious` : '';
+  const lines = [c.bold(c.lime(`🧾 Recy: ${s.pass} verified, ${s.fail} false${suspicious}, ${s.unverified} unverified${admitted}`))];
+  const head = {
+    pass: (t) => c.bold(c.lime(t)), fail: (t) => c.bold(c.coral(t)), unverified: (t) => c.bold(c.sun(t)),
+    admitted: (t) => c.bold(c.sky(t)), suspicious: (t) => c.bold(c.sun(t)),
+  };
   for (const r of results) {
     lines.push(head[r.status](`${ICON[r.status]} "${r.claim.quote}"`));
     for (const [i, line] of r.detail.split('\n').entries()) {
@@ -49,6 +62,10 @@ export function formatAgentFeedback(results, repeats = []) {
   const failed = results.filter((r) => r.status === 'fail');
   const lines = ['🧾 Recy (agentreceipts) checked your work and found problems:'];
   for (const r of failed) lines.push(`- You said "${r.claim.quote}", but: ${r.detail}`);
+  for (const r of results.filter((x) => x.status === 'suspicious')) {
+    lines.push(`- You said "${r.claim.quote}". It passes, but it looks like the check was weakened instead of the code fixed: ${r.detail}`);
+    lines.push('  Restore the skipped/removed tests or the original script, or tell the user plainly why you changed it.');
+  }
   for (const r of repeats) lines.push(`- Repeated mistake: ${repeatLine(r)} Undo that and follow the instruction.`);
   lines.push('Fix these issues, then re-run the relevant commands and show their output before saying the work is done.');
   return lines.join('\n');

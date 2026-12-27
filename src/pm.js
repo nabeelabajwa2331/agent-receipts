@@ -82,7 +82,7 @@ export function findWrongManager(root, actions, config = {}) {
   const hits = [];
   const seen = new Set();
   for (const a of actions) {
-    if (a.tool !== 'Bash' || !a.added) continue;
+    if ((a.tool !== 'Bash' && a.tool !== 'PowerShell') || !a.added) continue;
     for (const part of a.added.replace(SAYS_ONLY, ' ').split(/\n/)) {
       const cd = /^\s*cd\s+(?:"([^"]+)"|(\S+))\s*&&/.exec(part);
       const project = detectPackageManager(root, cd ? (cd[1] || cd[2]).replace(/\\/g, '/').replace(/^\.\//, '') : '');
