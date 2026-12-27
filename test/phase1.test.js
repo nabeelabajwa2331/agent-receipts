@@ -195,3 +195,22 @@ test('Windows: commands from the PowerShell tool are checked like Bash ones', as
   assert.equal(findRepeats(memory, [ps('echo "lodash is banned"')]).length, 0);
   rmSync(dir, { recursive: true, force: true });
 });
+
+/* ---------- item 3b: recall ---------- */
+
+test('sentences only end before a capital or symbol: ./..., e.g. and versions stay whole', () => {
+  const kinds = (t) => extractClaims(t).map((c) => c.kind);
+  assert.deepEqual(kinds('go test ./... passes.'), ['tests']);
+  assert.deepEqual(kinds('e.g. the auth tests pass now.'), ['tests']);
+  assert.deepEqual(kinds('Done. Tests pass.'), ['tests'], 'real sentence breaks still split');
+});
+
+test('collective claims with a list, and checkmark summaries', () => {
+  const kinds = (t) => extractClaims(t).map((c) => c.kind).sort();
+  assert.deepEqual(kinds('All checks pass: tests, lint and types.'), ['lint', 'tests', 'types']);
+  assert.deepEqual(kinds('Lint ✅ Build ✅'), ['build', 'lint']);
+  assert.deepEqual(kinds('typecheck: ✓'), ['types']);
+  assert.deepEqual(kinds('Checks: tests ❌, lint ✅.'), ['lint']);
+  assert.deepEqual(kinds('All checks pass: not yet, CI is still running.'), []);
+  assert.deepEqual(kinds('Tests ✅ once CI finishes.'), []);
+});

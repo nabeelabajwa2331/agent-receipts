@@ -41,6 +41,21 @@ const LIST_RE = new RegExp(
   String.raw`\b(${LIST_NOUN}(?:\s*(?:,|and|&)\s*${LIST_NOUN})+)\s+(?:both\s+|all\s+)?(?:pass|passed|succeed|succeeded)\b`,
   'i',
 );
+// A collective claim followed by its list: "All checks pass: tests, lint and types",
+// "Everything passes: tests, typecheck and lint", "CI is green: build and tests".
+const COLLECTIVE_RE = new RegExp(
+  String.raw`\b(?:all\s+(?:the\s+)?)?(?:checks|ci|everything)\s+(?:is\s+|are\s+)?(?:pass(?:es|ed|ing)?|green|clean|succeed(?:s|ed)?)\s*[:—–-]\s*(${LIST_NOUN}(?:\s*(?:,|and|&)\s*${LIST_NOUN})*)\b`,
+  'i',
+);
+// Checkmark summaries: "Tests ✅", "Lint ✅ Build ✅", "typecheck: ✓"
+const CHECK = String.raw`\s*:?\s*(?:✅|✓|✔️?)`;
+const CHECKMARK = {
+  tests: new RegExp(String.raw`\btests?${CHECK}`, 'i'),
+  build: new RegExp(String.raw`\bbuild${CHECK}`, 'i'),
+  lint: new RegExp(String.raw`\b(?:lint(?:ing)?|eslint|ruff)${CHECK}`, 'i'),
+  types: new RegExp(String.raw`\b(?:types?|type[\s-]?check(?:s|ing)?|tsc|mypy)${CHECK}`, 'i'),
+};
+for (const [kind, re] of Object.entries(CHECKMARK)) PATTERNS[kind].push(re);
 const nounKind = (n) => (/test/i.test(n) ? 'tests' : /build/i.test(n) ? 'build' : /lint/i.test(n) ? 'lint' : 'types');
 
 const VERBS = String.raw`(?:created|updated|modified|edited|added|changed|wrote|rewrote|fixed|refactored|deleted|removed|renamed|moved)`;
@@ -78,8 +93,10 @@ function stripQuoted(text) {
     .replace(/“[^”\n]*\s[^”\n]*”/g, ' ');
 }
 
+// A sentence ends at . ! ? followed by a space and something that isn't a lowercase letter.
+// "go test ./... passes", "e.g. the auth tests pass" and "v2.3 and" stay in one piece.
 function sentences(text) {
-  return text.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+  return text.split(/(?<=[.!?])\s+(?=[^a-z])|\n+/).map((s) => s.trim()).filter(Boolean);
 }
 
 // "0 failing", "no errors" and "fixed the failing test" are good news, not hedges.
@@ -220,6 +237,16 @@ export function extractClaims(input) {
         }
       }
     }
+    const collective = COLLECTIVE_RE.exec(s);
+    if (collective && !hedged(collective)) {
+      for (const noun of collective[1].split(/\s*(?:,|and|&)\s*/)) {
+        if (!noun.trim()) continue;
+        const kind = nounKind(noun);
+        if (kind === 'tests' && failures) addAdmitted(failures, s, null);
+        else addKind(kind, collective[0]);
+      }
+    }
+
     const list = LIST_RE.exec(s);
     if (list && !hedged(list)) {
       for (const noun of list[1].split(/\s*(?:,|and|&)\s*/)) {
