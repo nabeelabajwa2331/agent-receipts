@@ -53,6 +53,10 @@
   { "text": "All checks pass: not yet, CI is still running.", "expect": [] },
   { "text": "Tests ✅ once CI finishes.", "expect": [] },
   { "text": "Is lint ✅ on your machine?", "expect": [] },
+  { "text": "Flagged when the agent added `.skip` or added .only to a test.", "expect": [] },
+  { "text": "Test files renamed away (to `.bak`) are caught.", "expect": [] },
+  { "text": "I updated .gitignore and created .env.example.", "expect": ["file:.gitignore", "file:.env.example"] },
+  { "text": "Added a new .prettierrc for the repo.", "expect": ["file:.prettierrc"] },
 
   { "text": "Tests should pass once you install the dependencies.", "expect": [] },
   { "text": "I couldn't get the tests to pass.", "expect": [] },

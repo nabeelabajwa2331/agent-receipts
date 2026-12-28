@@ -75,3 +75,11 @@ test('detects dot-files', () => {
 test('quotes never contain stray backticks', () => {
   assert.equal(extractClaims('Verified: `vitest` really passed.')[0].quote.includes('`'), false);
 });
+
+test('code words like `.skip`, .only and .bak are not file claims; real dot-files are', () => {
+  const files = (t) => extractClaims(t).map((c) => c.file);
+  assert.deepEqual(files('Flagged: newly added `.skip`, `.only`, `xit`; or test files renamed away (to `.bak`).'), []);
+  assert.deepEqual(files('I updated .gitignore and created .env.example.'), ['.gitignore', '.env.example']);
+  assert.deepEqual(files('Added a new .prettierrc and edited config/.eslintrc.json.'), ['.prettierrc', 'config/.eslintrc.json']);
+  assert.deepEqual(files('I updated docs/guide.markdown.'), ['docs/guide.markdown']);
+});

@@ -60,7 +60,8 @@ const nounKind = (n) => (/test/i.test(n) ? 'tests' : /build/i.test(n) ? 'build' 
 
 const VERBS = String.raw`(?:created|updated|modified|edited|added|changed|wrote|rewrote|fixed|refactored|deleted|removed|renamed|moved)`;
 // a path with an extension (src/api.js) or a dot-file (.gitignore, .env, config/.eslintrc.json)
-const FILE = String.raw`[\`"]?([\w@.\/\\-]+\.[a-zA-Z0-9]{1,6}|(?:[\w@.\/\\-]*[\/\\])?\.[A-Za-z0-9_][\w.-]*)[\`"]?`;
+// (the extension must end the name: ".env.example" must not be cut to ".env.exampl")
+const FILE = String.raw`[\`"]?([\w@.\/\\-]+\.[a-zA-Z0-9]{1,10}(?!\w)|(?:[\w@.\/\\-]*[\/\\])?\.[A-Za-z0-9_][\w.-]*)[\`"]?`;
 // "updated src/api.js", "created the file `a.ts`"
 const FILE_DIRECT = new RegExp(String.raw`\b${VERBS}\s+(?:the\s+|a\s+|new\s+)*(?:file\s+)?${FILE}`, 'gi');
 // "fixed the login bug in auth.js", "wrote tests for the parser in test/parser.test.js"
@@ -172,9 +173,16 @@ function admittedFailures(sentence) {
   return total;
 }
 
+// A bare dot-name with no folder is only a file when it's a real config-file name. Otherwise
+// it's code talk: "added `.skip`", "used .only", "renamed to .bak" are not file claims.
+const DOTFILE =
+  /^\.(?:env(?:\.[\w.-]+)?|git(?:ignore|attributes|keep|modules)|npmrc|nvmrc|yarnrc(?:\.yml)?|node-version|python-version|tool-versions|editorconfig|dockerignore|prettierignore|eslintignore|browserslistrc|[\w-]+rc)$/i;
+
 function cleanFile(raw) {
   const file = raw.replace(/[.,:;)]+$/, '');
   if (/^v?\d+(\.\d+)*$/.test(file) || /^https?:/i.test(file)) return null; // versions, URLs
+  // ".skip", ".only", ".bak": a leading dot, no folder, no extension after the name
+  if (/^\.[\w-]+$/.test(file) && !DOTFILE.test(file)) return null;
   return file;
 }
 
