@@ -9,6 +9,7 @@
 - **Better recall.** Collective lists ("All checks are green: tests, lint and build"), checkmark summaries ("Tests ✅"), `./...` paths and names like "Phase-1 tests" are understood.
 - **Fewer false positives.** Code like `.skip`, `it.skip`, `console.log` or `.bak` is no longer read as a file name, and long extensions like `.env.example` are kept whole.
 - **Windows:** commands the agent runs through PowerShell count the same as Bash.
+- **macOS fix:** Recy could start a second test run next to one already going when the project's path goes through a link (every project under `/var` or `/tmp`, where `/var` is really `/private/var`, or a linked folder like `~/dev`). It now compares real paths.
 
 ### New: more agents
 - **GitHub Action** (`action.yml`) checks the claims in an AI-written PR's description and looks for tampering in the PR's diff. The result appears in the job summary. `fail-on: false | suspicious | both`. The PR description is passed as data, never run.
