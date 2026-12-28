@@ -6,21 +6,34 @@
 
 **Your AI coding agent says "All tests pass ✅". Recy checks.**
 
-Recy (part of agentreceipts) is a validator for AI coding agents like Claude Code. When the agent finishes, Recy reads what it claimed and runs the real checks. A false claim sends the agent back to fix it. It also remembers your corrections, so the agent can't quietly repeat a mistake you already fixed.
+Recy (part of agentreceipts) is a validator for AI coding agents like Claude Code, Cursor and Codex. When the agent finishes, Recy reads what it claimed and runs the real checks. A false claim sends the agent back to fix it. It also catches tests being skipped to get a pass, and remembers your corrections so the agent can't quietly repeat a mistake you already fixed.
 
+## Why Recy
+
+Agents say "done" when it isn't. Three things Recy catches:
+
+**1. A false "tests pass".** Recy runs your tests itself:
 ```
-🧾 Recy: 1 verified, 2 false, 0 unverified
-✅ "updated src/api.js"
-   File has uncommitted changes.
-❌ "updated src/auth.js"
-   File `src/auth.js` does not exist.
 ❌ "All tests pass"
    `npm run --silent test` failed (exit code 1):
    Tests  1 failed | 54 passed (55)
    AssertionError: expected total 125 (with tax), got 120
-   Full log: .receipts/logs/2026-12-07T18-40-57-503Z-tests.log
+```
+
+**2. A pass bought by skipping tests.** The tests pass, but only because the agent turned the failing one off:
+```
+🕵️ "All tests pass"
+   `npm run --silent test` succeeded.
+   But the check may have been weakened to pass:
+   • test skipped: test/pay.test.js:12  `it.skip('charges the card', …)`
+```
+
+**3. A mistake you already corrected.** You said it once, and Recy remembers:
+```
 🔁 Repeated mistake: you were told "use pnpm instead of npm", but your Bash call used `npm` instead of `pnpm`.
 ```
+
+Honest reports pass untouched: "42 passed, 2 failed" isn't a false claim, so the agent isn't punished for telling the truth.
 
 ## Install (Claude Code)
 
@@ -41,6 +54,7 @@ Restart Claude Code once. Later upgrades (`npx @agentreceipts/recy@<version> ini
 | "lint is clean" | your lint script, `go vet`, `make lint` |
 | "no type errors" | your typecheck script or `tsc --noEmit` |
 | "I updated `src/api.js`" | the file exists and really changed (git, or on disk for ignored files) |
+| *(any passing check)* | the agent's edits: new `.skip`/`.only`, deleted or renamed test files, `\|\| true` in scripts, lowered coverage thresholds |
 
 It reads claims carefully. "Tests **should** pass", questions, instructions, quoted text and work someone else did are ignored. "**Client** tests pass" checks only `client/`. "**All** tests pass" checks every part of a monorepo.
 
@@ -149,22 +163,37 @@ args = ["-y", "@agentreceipts/recy", "mcp"]
 
 Then tell the agent once: *"Before you say tests pass or a file changed, call `verify_claims` with your message."*
 
+## Export: your record as data
+
+```bash
+npx @agentreceipts/recy export --json --out recy-export.json
+npx @agentreceipts/recy export --json --redact --out recy-export.json   # without claim and command text
+```
+
+Every decision Recy made in this project (claim kind, verdict, agent, tampering found), your corrections and totals, as versioned JSON for dashboards and reports. It never contains file contents, command output, env values, absolute paths or your git remote (only a hash of it). The format is in [docs/schema.md](docs/schema.md).
+
+Share corrections across a team by importing another project's export or a team file. Imported corrections are marked as shared, and the agent is told they may not come from you:
+
+```bash
+npx @agentreceipts/recy import-memory team-corrections.json
+```
+
 ## Other agents and CI
 
-The automatic checking uses Claude Code hooks. With any other agent, or in CI, pass it the agent's message:
+The automatic checking uses Claude Code hooks. With any other agent, use the MCP server above, or pass it the agent's message:
 
 ```bash
 npx @agentreceipts/recy check "Done! All tests pass and I updated src/api.js"
+npx @agentreceipts/recy check --format json "…"   # or markdown; exits 1 when a claim is false
 ```
-
-It exits with code `1` when a claim is false.
 
 ## All commands
 
 ```
-init [--force]   install the hooks          uninstall   remove them
-check            verify a message           stats / log  Recy's record and decisions
-remember / memory / forget                  trust [--yes] approve .receipts.json settings
+init [--force]       install the hooks           uninstall          remove them
+check                verify a message            stats / log        Recy's record and decisions
+mcp                  MCP server (stdio)          export --json      the record as JSON
+remember / memory / forget / import-memory       trust [--yes]      approve .receipts.json settings
 ```
 
 ## Security
@@ -174,6 +203,7 @@ remember / memory / forget                  trust [--yes] approve .receipts.json
 - ✋ Custom commands and environment settings need your approval first.
 - 📌 Hooks run the exact version you installed, never "whatever is newest".
 - 🧠 Saved corrections are given to the agent as quoted data, not instructions.
+- 📤 Exports are written only where you say, and leave out code, output, secrets and paths.
 
 See [SECURITY.md](SECURITY.md) for the full trust model and how to report a vulnerability.
 
