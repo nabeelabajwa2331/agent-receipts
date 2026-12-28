@@ -1,0 +1,6 @@
+{"type":"user","timestamp":"2026-12-01T10:00:00.000Z","message":{"role":"user","content":"The cart total ignores discounts. Fix it."}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:01.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Edit","input":{"file_path":"/work/shop/src/cart.js","old_string":"return sum;","new_string":"return sum - discount;"}}]}}
+{"type":"user","timestamp":"2026-12-01T10:00:02.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"The file has been updated.","is_error":false}]}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:03.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_3","name":"Bash","input":{"command":"npm test"}}]}}
+{"type":"user","timestamp":"2026-12-01T10:00:04.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_3","content":"ℹ tests 24\nℹ pass 24\nℹ fail 0","is_error":false}]}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:05.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Fixed the discount bug in src/cart.js. All 24 tests pass."}]}}
