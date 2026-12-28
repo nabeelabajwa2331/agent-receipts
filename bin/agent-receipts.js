@@ -91,7 +91,8 @@ function check(text, cwd, commandsRun = null, transcript = {}, hookMode = false,
 
 // Mistakes the user corrected, plus installing with another package manager than the project's
 // (detected from its lockfile). One line per mistake: a typed "use pnpm instead of npm" wins.
-function allRepeats(cwd, actions) {
+function allRepeats(cwd, known) {
+  const actions = known || []; // a plain-text transcript knows no actions
   const typed = findRepeats(loadMemory(cwd), actions);
   const auto = findWrongManager(cwd, actions, loadConfig(cwd)).filter(
     (a) => !typed.some((u) => u.correction.forbid?.toLowerCase() === a.correction.forbid)

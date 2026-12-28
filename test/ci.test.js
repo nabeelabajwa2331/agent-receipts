@@ -69,3 +69,19 @@ test('the action passes the PR description through an environment variable, neve
   assert.doesNotMatch(script, /\$\{\{/, 'no ${{ }} expressions inside the shell script');
   assert.match(script, /GITHUB_STEP_SUMMARY/);
 });
+
+test('transcript adapters: Claude Code is detected; anything else is read as plain text', async () => {
+  const { parseTranscript, ADAPTERS } = await import('../src/transcript.js');
+  assert.deepEqual(ADAPTERS.map((a) => a.name), ['claude-code']);
+  const cc = parseTranscript([
+    JSON.stringify({ type: 'user', message: { content: 'go' } }),
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'All tests pass.' }] } }),
+  ].join('\n'));
+  assert.equal(cc.agent, 'claude-code');
+  assert.equal(cc.finalText, 'All tests pass.');
+  for (const key of ['commands', 'actions', 'runs', 'lastEditAt', 'turnStartedAt']) assert.ok(key in cc, key);
+  const plain = parseTranscript('Done! All tests pass and I updated src/api.js.');
+  assert.equal(plain.agent, 'unknown');
+  assert.equal(plain.finalText, 'Done! All tests pass and I updated src/api.js.');
+  assert.equal(plain.actions, null, 'no edits known, so tamper checks use the git diff');
+});
