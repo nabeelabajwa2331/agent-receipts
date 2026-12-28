@@ -31,7 +31,7 @@
           "source": { "enum": ["hook", "check", "ci"] },
           "agent": { "enum": ["claude-code", "cursor", "codex", "unknown"] },
           "kind": { "enum": ["tests", "build", "lint", "types", "file"] },
-          "status": { "enum": ["pass", "fail", "unverified", "suspicious"] },
+          "status": { "enum": ["pass", "fail", "unverified", "suspicious", "admitted"] },
           "claim": { "type": "string" },
           "command": { "type": "string" },
           "reused": { "type": "boolean" },
@@ -87,12 +87,13 @@
     "stats": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["verified", "false", "unverified", "suspicious", "repeatedMistakes"],
+      "required": ["verified", "false", "unverified", "suspicious", "admitted", "repeatedMistakes"],
       "properties": {
         "verified": { "type": "integer", "minimum": 0 },
         "false": { "type": "integer", "minimum": 0 },
         "unverified": { "type": "integer", "minimum": 0 },
         "suspicious": { "type": "integer", "minimum": 0 },
+        "admitted": { "type": "integer", "minimum": 0 },
         "repeatedMistakes": { "type": "integer", "minimum": 0 }
       }
     }

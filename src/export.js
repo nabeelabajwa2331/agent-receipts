@@ -19,7 +19,7 @@ export const SCHEMA_VERSION = 1;
 const SOURCES = new Set(['hook', 'check', 'ci']);
 const AGENTS = new Set(['claude-code', 'cursor', 'codex', 'unknown']);
 const KINDS = new Set(['tests', 'build', 'lint', 'types', 'file']);
-const STATUSES = new Set(['pass', 'fail', 'unverified', 'suspicious']);
+const STATUSES = new Set(['pass', 'fail', 'unverified', 'suspicious', 'admitted']);
 
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 const git = (cwd, args) => {
@@ -185,6 +185,7 @@ export function buildExport(cwd, { redact = false, version = '0.0.0', now = new 
       false: count('fail'),
       unverified: count('unverified'),
       suspicious: count('suspicious'),
+      admitted: count('admitted'),
       repeatedMistakes: corrections.reduce((n, c) => n + c.repeats, 0),
     },
   };

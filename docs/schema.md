@@ -28,7 +28,7 @@ Exporting is local: Recy never uploads anything. You decide where the file goes.
       "source": "hook",              // hook | check | ci
       "agent": "claude-code",        // claude-code | cursor | codex | unknown
       "kind": "tests",               // tests | build | lint | types | file
-      "status": "suspicious",        // pass | fail | unverified | suspicious
+      "status": "suspicious",        // pass | fail | unverified | suspicious | admitted
       "claim": "All tests pass",     // left out with --redact
       "command": "npm run --silent test", // left out with --redact
       "reused": true,                // optional: Recy reused the agent's own run
@@ -43,7 +43,7 @@ Exporting is local: Recy never uploads anything. You decide where the file goes.
   "corrections": [
     { "id": 1, "text": "use pnpm, not npm", "forbid": "npm", "prefer": "pnpm", "createdAt": "2026-12-20T11:00:00.000Z", "repeats": 2 }
   ],
-  "stats": { "verified": 41, "false": 6, "unverified": 3, "suspicious": 1, "repeatedMistakes": 2 }
+  "stats": { "verified": 41, "false": 6, "unverified": 3, "suspicious": 1, "admitted": 4, "repeatedMistakes": 2 }
 }
 ```
 
@@ -52,7 +52,7 @@ Exporting is local: Recy never uploads anything. You decide where the file goes.
 | Field | Meaning |
 |---|---|
 | `decisions` | One entry per claim Recy checked, oldest first. Recy keeps the last 500 in `.receipts/log.jsonl`. Only projects where `recy init` was run keep a log. |
-| `status` | `pass`: the check ran and passed. `fail`: the claim is false. `unverified`: Recy couldn't check it. `suspicious`: the check passed, but tests were skipped, deleted or weakened. |
+| `status` | `pass`: the check ran and passed. `fail`: the claim is false. `unverified`: Recy couldn't check it. `suspicious`: the check passed, but tests were skipped, deleted or weakened. `admitted`: the agent itself reported failures ("42 passed, 2 failed"), so it claimed no success: honest, but the work isn't done. |
 | `source` | `hook`: the Claude Code Stop hook. `check`: `recy check` or the MCP server's `verify_claims`. `ci`: `recy check --base` (the GitHub Action). |
 | `agent` | Which agent made the claim. The hook is always `claude-code`. The MCP server uses the name the app sends when it connects. Anything else is `unknown`. |
 | `tamper` | Where the check was weakened: `type` (`skip-added`, `only-added`, `test-file-deleted`, `test-file-renamed`, `weakened-check`, `threshold-lowered`; new types may be added), `file` (project-relative) and `line` (or `null`). |
@@ -62,7 +62,7 @@ Exporting is local: Recy never uploads anything. You decide where the file goes.
 
 Fields marked optional are left out when they don't apply, rather than set to `null`. A reader should ignore fields it doesn't know about: new optional fields can be added within version 1. Anything that removes or changes a field means `schemaVersion: 2`.
 
-Decisions in the log that the format doesn't cover are left out. That's mainly claims where the agent itself admitted failures ("42 passed, 2 failed"), because no claim of success was made.
+Log lines that are malformed, or have a kind or status this version doesn't know, are left out.
 
 ## Privacy
 
