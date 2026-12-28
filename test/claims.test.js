@@ -83,3 +83,11 @@ test('code words like `.skip`, .only and .bak are not file claims; real dot-file
   assert.deepEqual(files('Added a new .prettierrc and edited config/.eslintrc.json.'), ['.prettierrc', 'config/.eslintrc.json']);
   assert.deepEqual(files('I updated docs/guide.markdown.'), ['docs/guide.markdown']);
 });
+
+test('method calls and properties like `it.skip` or console.log are not file claims', () => {
+  const files = (t) => extractClaims(t).map((c) => c.file);
+  assert.deepEqual(files('The PR added `it.skip` to the payment test.'), []);
+  assert.deepEqual(files('Removed the console.log calls and added res.status checks.'), []);
+  assert.deepEqual(files('Updated package-lock.json, vitest.config.ts and src/it.skip.'), ['package-lock.json', 'vitest.config.ts', 'src/it.skip']);
+  assert.deepEqual(files('I updated auth.js and README.md.'), ['auth.js', 'README.md']);
+});

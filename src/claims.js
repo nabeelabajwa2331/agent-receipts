@@ -179,11 +179,18 @@ function admittedFailures(sentence) {
 const DOTFILE =
   /^\.(?:env(?:\.[\w.-]+)?|git(?:ignore|attributes|keep|modules)|npmrc|nvmrc|yarnrc(?:\.yml)?|node-version|python-version|tool-versions|editorconfig|dockerignore|prettierignore|eslintignore|browserslistrc|[\w-]+rc)$/i;
 
+// A name with no folder ("it.skip", "console.log", "res.json") is only a file when it ends in a
+// real file extension; otherwise it's code: a method call or a property.
+const FILE_EXT =
+  /\.(?:[cm]?[jt]sx?|json5?|jsonc|mdx?|markdown|txt|rst|adoc|py|pyi|ipynb|go|rs|rb|java|kt|kts|scala|swift|cs|fs|c|h|cc|cpp|hpp|m|php|lua|dart|ex|exs|erl|clj|r|sql|sh|bash|zsh|ps1|bat|cmd|ya?ml|toml|ini|cfg|conf|env|xml|html?|css|s[ac]ss|less|vue|svelte|astro|svg|png|jpe?g|gif|webp|ico|pdf|lock|gradle|properties|tf|tfvars|proto|graphql|gql|prisma|dockerfile|example|sample|template|tpl|csv|tsv)$/i;
+
 function cleanFile(raw) {
   const file = raw.replace(/[.,:;)]+$/, '');
   if (/^v?\d+(\.\d+)*$/.test(file) || /^https?:/i.test(file)) return null; // versions, URLs
   // ".skip", ".only", ".bak": a leading dot, no folder, no extension after the name
   if (/^\.[\w-]+$/.test(file) && !DOTFILE.test(file)) return null;
+  // "it.skip", "console.log": no folder and not a real extension
+  if (!/[\\/]/.test(file) && !file.startsWith('.') && !FILE_EXT.test(file)) return null;
   return file;
 }
 
