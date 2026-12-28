@@ -659,6 +659,22 @@ export function verifyClaims(
     }
   }
 
+  // Tampering without any claim: the agent skipped or deleted tests but never said they pass.
+  // Warn the user, but don't send the agent back: nothing it said is false, and the user may have
+  // asked for it ("delete the old tests"). Only with a transcript, so only the agent's edits count.
+  if (!checkClaims.length && actions) {
+    const loose = detectTampering(cwd, { actions, base, config });
+    if (loose.length) {
+      results.push({
+        claim: { kind: 'tests', quote: 'test changes this turn (no claim made)' },
+        status: 'suspicious',
+        noClaim: true,
+        tamper: loose,
+        detail: `The agent changed the tests in a way that can hide failures, though it didn't claim they pass:\n${loose.map((f) => `   • ${describeFinding(f)}`).join('\n')}`,
+      });
+    }
+  }
+
   if (save) {
     saveState(cwd, state);
     for (const r of results) {

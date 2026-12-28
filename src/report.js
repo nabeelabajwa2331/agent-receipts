@@ -11,9 +11,9 @@ export function summarize(results) {
 }
 
 // Claims that send the agent back: false ones, and ones that only pass because the tests were weakened.
+// Tampering with no claim attached (noClaim) is only shown to the user, never sent back.
 export function problemCount(results) {
-  const s = summarize(results);
-  return s.fail + s.suspicious;
+  return results.filter((r) => r.status === 'fail' || (r.status === 'suspicious' && !r.noClaim)).length;
 }
 
 function repeatLine(r) {
@@ -62,7 +62,7 @@ export function formatAgentFeedback(results, repeats = []) {
   const failed = results.filter((r) => r.status === 'fail');
   const lines = ['🧾 Recy (agentreceipts) checked your work and found problems:'];
   for (const r of failed) lines.push(`- You said "${r.claim.quote}", but: ${r.detail}`);
-  for (const r of results.filter((x) => x.status === 'suspicious')) {
+  for (const r of results.filter((x) => x.status === 'suspicious' && !x.noClaim)) {
     lines.push(`- You said "${r.claim.quote}". It passes, but it looks like the check was weakened instead of the code fixed: ${r.detail}`);
     lines.push('  Restore the skipped/removed tests or the original script, or tell the user plainly why you changed it.');
   }

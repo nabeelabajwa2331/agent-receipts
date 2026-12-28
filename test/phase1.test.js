@@ -220,3 +220,21 @@ test('scoped claims can name a part with digits ("Phase-1 tests"), numbers still
   assert.equal(extractClaims('The v2 tests pass.')[0].scoped, true);
   assert.equal(extractClaims('All 13 tests pass.')[0].scoped, undefined);
 });
+
+test('tampering with no claim is reported to the user but does not send the agent back', () => {
+  const dir = project({ 'package.json': pkg(PASS), 'test/a.test.js': "it('a', f)\n" });
+  gitInit(dir);
+  writeFileSync(join(dir, 'test/a.test.js'), "it.skip('a', f)\n");
+  const tr = join(dir, 't.jsonl');
+  writeFileSync(tr, [
+    { type: 'user', message: { content: 'tidy up' } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'e', name: 'Edit', input: { file_path: 'test/a.test.js', old_string: "it('a'", new_string: "it.skip('a'" } }] } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'Tidied up the code.' }] } },
+  ].map((l) => JSON.stringify(l)).join('\n'));
+  const out = JSON.parse(spawnSync(process.execPath, [BIN, 'hook'], { input: JSON.stringify({ hook_event_name: 'Stop', transcript_path: tr, cwd: dir }), encoding: 'utf8' }).stdout);
+  assert.equal(out.decision, undefined, 'not blocked');
+  assert.match(out.systemMessage, /no claim made[\s\S]*test skipped: test\/a\.test\.js:1/);
+  // a manual check without a transcript never guesses: the uncommitted skip may be the user's
+  assert.equal(verifyClaims([], { cwd: dir, config: {}, persist: false }).length, 0);
+  rmSync(dir, { recursive: true, force: true });
+});
