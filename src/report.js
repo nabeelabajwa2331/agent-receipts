@@ -57,6 +57,50 @@ export function formatReport(results, repeats = [], { color = false } = {}) {
   return lines.join('\n');
 }
 
+// Machine-readable result of `check --format json`.
+export function formatJson(results, repeats = [], { version } = {}) {
+  const s = summarize(results);
+  return JSON.stringify(
+    {
+      recyVersion: version,
+      summary: { verified: s.pass, false: s.fail, suspicious: s.suspicious, unverified: s.unverified, admitted: s.admitted, repeatedMistakes: repeats.length },
+      results: results.map((r) => ({
+        kind: r.claim.kind,
+        claim: r.claim.quote,
+        ...(r.claim.file ? { file: r.claim.file } : {}),
+        ...(r.claim.target ? { target: r.claim.target } : {}),
+        status: r.status,
+        ...(r.command ? { command: r.command } : {}),
+        detail: r.detail,
+        ...(r.tamper ? { tamper: r.tamper.map(({ type, file, line, text }) => ({ type, file, line, text })) } : {}),
+      })),
+      repeats: repeats.map((r) => ({ text: r.correction.text, forbid: r.correction.forbid, prefer: r.correction.prefer, tool: r.tool })),
+    },
+    null,
+    2
+  );
+}
+
+// `check --format markdown`: a GitHub step summary / PR comment.
+const MD_STATUS = { pass: '✅ verified', fail: '❌ false', suspicious: '🕵️ suspicious', unverified: '⚠️ unverified', admitted: '📝 admitted failures' };
+const cell = (t) => String(t ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+export function formatMarkdown(results, repeats = []) {
+  const s = summarize(results);
+  const lines = ['## 🧾 Recy', ''];
+  if (!results.length && !repeats.length) return [...lines, 'No verifiable claims found.'].join('\n');
+  lines.push(`**${s.pass}** verified · **${s.fail}** false · **${s.suspicious}** suspicious · **${s.unverified}** unverified${repeats.length ? ` · **${repeats.length}** repeated mistakes` : ''}`, '');
+  if (results.length) {
+    lines.push('| Claim | Result | How it was checked |', '|---|---|---|');
+    for (const r of results) lines.push(`| ${cell(r.claim.quote)} | ${MD_STATUS[r.status] || r.status} | ${r.command ? `\`${cell(r.command)}\`` : ''} |`);
+  }
+  const details = results.filter((r) => r.status === 'fail' || r.status === 'suspicious');
+  for (const r of details) {
+    lines.push('', `<details><summary>${MD_STATUS[r.status]}: ${cell(r.claim.quote)}</summary>`, '', '```', r.detail.replace(/```/g, "'''"), '```', '</details>');
+  }
+  for (const r of repeats) lines.push('', `🔁 **Repeated mistake:** ${cell(repeatLine(r))}`);
+  return lines.join('\n');
+}
+
 // Message sent back to the agent when a claim is false or a mistake was repeated.
 export function formatAgentFeedback(results, repeats = []) {
   const failed = results.filter((r) => r.status === 'fail');

@@ -1,0 +1,55 @@
+name: Recy - check AI agent claims
+description: Verify what an AI coding agent claimed in a pull request ("tests pass", "I updated x.js") and catch test tampering.
+author: agentreceipts contributors
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  message:
+    description: The agent's message to check. Defaults to the pull request description.
+    required: false
+    default: ''
+  fail-on:
+    description: 'Fail the job on: "false" claims, "suspicious" ones (tampering), or "both".'
+    required: false
+    default: both
+  working-directory:
+    description: Folder of the project to check (where package.json is).
+    required: false
+    default: .
+
+outputs:
+  result:
+    description: Recy's result as JSON.
+    value: ${{ steps.recy.outputs.result }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check the agent's claims
+      id: recy
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        # Passed as environment variables, never pasted into the script: the PR description is
+        # written by whoever opened the PR and must not be able to run commands.
+        RECY_MESSAGE: ${{ inputs.message || github.event.pull_request.body }}
+        RECY_FAIL_ON: ${{ inputs.fail-on }}
+        RECY_BASE: ${{ github.event.pull_request.base.sha }}
+        RECY_BIN: ${{ github.action_path }}/bin/agent-receipts.js
+      run: |
+        base_args=()
+        if [ -n "$RECY_BASE" ]; then base_args=(--base "$RECY_BASE"); fi
+        set +e
+        printf '%s' "$RECY_MESSAGE" | node "$RECY_BIN" check --format markdown --json-out recy-result.json --fail-on "$RECY_FAIL_ON" "${base_args[@]}" > recy-summary.md
+        status=$?
+        set -e
+        cat recy-summary.md >> "$GITHUB_STEP_SUMMARY"
+        {
+          echo 'result<<RECY_EOF'
+          cat recy-result.json
+          echo 'RECY_EOF'
+        } >> "$GITHUB_OUTPUT"
+        rm -f recy-summary.md recy-result.json
+        exit $status

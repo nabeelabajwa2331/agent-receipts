@@ -97,6 +97,32 @@ Recy waits up to `waitForOtherRunsSeconds` (default 90) for another test run in 
 
 Custom `commands` and `env` only take effect after you approve them with `npx @agentreceipts/recy trust --yes`, because a cloned repo could put anything there. If the file contains a password, add it to `.gitignore`.
 
+## GitHub Action: check AI-written pull requests
+
+Recy checks what the PR description claims ("all tests pass", "updated `src/api.ts`"), and looks at the PR's diff for test tampering (new `.skip`, deleted tests, weakened scripts). The result appears in the job summary, and false or suspicious claims fail the job.
+
+```yaml
+# .github/workflows/recy.yml
+name: recy
+on: pull_request
+jobs:
+  recy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # needed to compare the PR with its base
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci # whatever your project needs before its tests can run
+      - uses: nabeelabajwa2331/agent-receipts@main
+        with:
+          fail-on: both # false | suspicious | both
+```
+
+Pin `@main` to a release tag or commit once you rely on it. The PR description is passed to Recy as data, never run as a command.
+
 ## Other agents and CI
 
 The automatic checking uses Claude Code hooks. With any other agent, or in CI, pass it the agent's message:

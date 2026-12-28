@@ -481,7 +481,7 @@ export function verifyClaims(
   claims,
   // actions: this turn's edits/commands from the transcript (tamper checks only look at those);
   // without them, tamper checks use the git diff against `base`.
-  { cwd, commandsRun = null, runs = null, lastEditAt = -1, since = null, config = {}, now = Date.now, hookMode = false, persist, actions = null, base = 'HEAD' }
+  { cwd, commandsRun = null, runs = null, lastEditAt = -1, since = null, config = {}, now = Date.now, hookMode = false, persist, actions = null, base = 'HEAD', source }
 ) {
   const settings = trustedSettings(config);
   const approved = settings && isTrusted(cwd, settings);
@@ -679,7 +679,7 @@ export function verifyClaims(
     saveState(cwd, state);
     for (const r of results) {
       logDecision(cwd, {
-        source: hookMode ? 'hook' : 'check', claim: r.claim.quote, kind: r.claim.kind, status: r.status, command: r.command,
+        source: source || (hookMode ? 'hook' : 'check'), claim: r.claim.quote, kind: r.claim.kind, status: r.status, command: r.command,
         reused: r.reused || undefined, cached: r.cached || undefined, durationMs: r.durationMs,
         tamper: r.tamper?.map((f) => ({ type: f.type, file: f.file, line: f.line })),
       });

@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { extractClaims } from '../src/claims.js';
 import { readTranscript } from '../src/transcript.js';
 import { verifyClaims, loadConfig, subprojects } from '../src/verify.js';
-import { formatReport, formatAgentFeedback, summarize, problemCount } from '../src/report.js';
+import { formatReport, formatAgentFeedback, formatJson, formatMarkdown, summarize, problemCount } from '../src/report.js';
 import {
   isCorrection,
   addCorrection,
@@ -20,6 +20,8 @@ import {
 import { customCommands, customEnv, trustedSettings, isTrusted, trust } from '../src/trust.js';
 import { readDecisions } from '../src/state.js';
 import { findWrongManager } from '../src/pm.js';
+import { diffActions } from '../src/tamper.js';
+import { spawnSync } from 'node:child_process';
 import { computeStats, formatStats, formatDecisions } from '../src/stats.js';
 import { useColor } from '../src/color.js';
 
@@ -80,10 +82,10 @@ function readStdin() {
   }
 }
 
-function check(text, cwd, commandsRun = null, transcript = {}, hookMode = false) {
+function check(text, cwd, commandsRun = null, transcript = {}, hookMode = false, source) {
   const claims = extractClaims(text);
   const { runs = null, lastEditAt = -1, turnStartedAt = null, actions = null } = transcript;
-  return verifyClaims(claims, { cwd, commandsRun, runs, lastEditAt, since: turnStartedAt, config: loadConfig(cwd), hookMode, actions });
+  return verifyClaims(claims, { cwd, commandsRun, runs, lastEditAt, since: turnStartedAt, config: loadConfig(cwd), hookMode, actions, source });
 }
 
 // Mistakes the user corrected, plus installing with another package manager than the project's
@@ -95,23 +97,54 @@ function allRepeats(cwd, actions) {
   );
   return [...typed, ...auto];
 }
-function cmdCheck(args) {
+// Pull a `--name value` option out of args.
+function option(args, name) {
+  const i = args.indexOf(name);
+  if (i === -1) return undefined;
+  const [, value] = args.splice(i, 2);
+  return value;
+}
+
+// check [message] [--transcript file] [--format text|json|markdown] [--base ref] [--fail-on false|suspicious|both]
+// --base: check tampering against the changes since that git ref (a pull request's base). In CI
+// all of those changes belong to the PR, so they count as the agent's work.
+function cmdCheck(argv) {
+  const args = [...argv];
   const cwd = process.cwd();
+  const format = option(args, '--format') || 'text';
+  const base = option(args, '--base');
+  const failOn = option(args, '--fail-on') || 'both';
+  const transcriptFile = option(args, '--transcript');
+  const jsonOut = option(args, '--json-out'); // also write the JSON result here (one run, two outputs)
   let text;
   let commands = null; // no transcript: we cannot know which commands the agent ran
   let actions = [];
   let transcript = {};
-  const t = args.indexOf('--transcript');
-  if (t !== -1) {
-    transcript = readTranscript(args[t + 1]);
+  if (transcriptFile) {
+    transcript = readTranscript(transcriptFile);
     ({ finalText: text, commands, actions } = transcript);
   } else {
     text = args.join(' ') || readStdin();
   }
-  const results = check(text, cwd, commands, transcript);
+  if (base) {
+    const mergeBase = spawnSync('git', ['merge-base', base, 'HEAD'], { cwd, encoding: 'utf8' }).stdout?.trim() || base;
+    actions = diffActions(cwd, mergeBase); // base...head: only what the PR changed
+    transcript = { ...transcript, actions };
+  }
+  const results = check(text, cwd, commands, transcript, false, base ? 'ci' : 'check');
   const repeats = allRepeats(cwd, actions);
-  console.log(formatReport(results, repeats, { color: useColor() }));
-  process.exit(problemCount(results) + repeats.length > 0 ? 1 : 0);
+  const out =
+    format === 'json' ? formatJson(results, repeats, { version: PKG.version })
+    : format === 'markdown' ? formatMarkdown(results, repeats)
+    : formatReport(results, repeats, { color: useColor() });
+  console.log(out);
+  if (jsonOut) writeFileSync(jsonOut, formatJson(results, repeats, { version: PKG.version }) + '\n');
+
+  const s = summarize(results);
+  const suspicious = results.filter((r) => r.status === 'suspicious' && !r.noClaim).length + (base ? results.filter((r) => r.noClaim).length : 0);
+  const failing =
+    (failOn !== 'suspicious' && s.fail + repeats.length > 0) || (failOn !== 'false' && suspicious > 0);
+  process.exit(failing ? 1 : 0);
 }
 
 // UserPromptSubmit: save corrections and remind the agent of past ones. Kept tiny: it runs on
