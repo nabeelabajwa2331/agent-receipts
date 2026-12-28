@@ -330,6 +330,18 @@ function otherTestRun(cwd, since = null) {
 
 const norm = (p) => (process.platform === 'win32' ? p.replace(/\//g, '\\').toLowerCase() : p);
 const inside = (dir, root) => norm(dir) === norm(root) || norm(dir).startsWith(norm(root) + sep);
+const realOr = (p) => {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
+};
+// Is `dir` inside the project? Compares real paths too: lsof and /proc report a process's folder
+// with links resolved (macOS: /var -> /private/var; a linked ~/dev), the project path may not be.
+export function inProject(dir, root) {
+  return inside(dir, root) || inside(realOr(dir), realOr(root));
+}
 
 // Is this test process running in this project, or in some other project on the same machine?
 // Linux: its working folder (/proc). macOS: lsof. Windows has no cheap way to read another
@@ -346,7 +358,7 @@ export function belongsToProject(proc, byPid, root) {
   } catch {
     folder = null;
   }
-  if (folder) return inside(folder, root);
+  if (folder) return inProject(folder, root);
 
   // Quoted paths may contain spaces ("C:\Users\HT Computers\..."); unquoted ones end at a space.
   const PATHS = process.platform === 'win32' ? /"([A-Za-z]:\\[^"]+)"|([A-Za-z]:\\[^\s"]+)/g : /"(\/[^"]+)"|(\/[^\s"]+)/g;
@@ -358,7 +370,7 @@ export function belongsToProject(proc, byPid, root) {
     const matches = [...p.cmd.matchAll(PATHS)];
     for (const [i, m] of matches.entries()) {
       const path = m[1] || m[2];
-      if (inside(path, root)) return true;
+      if (inProject(path, root)) return true;
       const isProgram = i === 0 && m.index <= 1; // the executable at the start of the command line
       const isTooling = /[\\/](?:node_modules|nodejs|npm-cache|program files|\.nvm|\.volta|\.npm)(?:[\\/]|$)/i.test(path);
       // A parent folder of this project, or an unquoted path cut off at a space, proves nothing.

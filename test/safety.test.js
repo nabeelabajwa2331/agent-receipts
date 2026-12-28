@@ -250,3 +250,19 @@ test('manual checks are logged too, marked as such, with local times in `log`', 
   const local = new Date();
   assert.match(out, new RegExp(`^${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, '0')}`));
 });
+
+test('a test run is found in the project even when its path goes through a link (macOS /var -> /private/var)', async () => {
+  const { inProject } = await import('../src/verify.js');
+  const { symlinkSync, mkdtempSync: mk, mkdirSync: md, rmSync: rm } = await import('node:fs');
+  const { tmpdir: td } = await import('node:os');
+  const base = mk(join(td(), 'recy-link-'));
+  const real = join(base, 'real-project');
+  md(join(real, 'src'), { recursive: true });
+  const link = join(base, 'linked-project');
+  symlinkSync(real, link, 'junction'); // a junction on Windows, a symlink elsewhere
+  // lsof / /proc report the real folder; Recy was given the linked path
+  assert.equal(inProject(join(real, 'src'), link), true);
+  assert.equal(inProject(link, real), true);
+  assert.equal(inProject(join(base, 'other-project'), link), false);
+  rm(base, { recursive: true, force: true });
+});
