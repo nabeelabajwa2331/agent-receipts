@@ -185,7 +185,10 @@ export function recordRepeats(cwd, repeats) {
   const memory = loadMemory(cwd);
   for (const r of repeats) {
     const c = memory.corrections.find((x) => x.id === r.correction.id);
-    if (c) c.repeats = (c.repeats || 0) + 1;
+    if (c) {
+      c.repeats = (c.repeats || 0) + 1;
+      c.lastRepeatAt = new Date().toISOString();
+    }
   }
   saveMemory(cwd, memory);
 }

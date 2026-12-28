@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/nabeelabajwa2331/agent-receipts/blob/main/docs/schema.v1.json",
+  "title": "Recy export, schema version 1",
+  "description": "Output of `recy export --json`. See docs/schema.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "recyVersion", "exportedAt", "project", "decisions", "repeats", "corrections", "stats"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "recyVersion": { "type": "string" },
+    "exportedAt": { "type": "string", "format": "date-time" },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "repoHash", "languages"],
+      "properties": {
+        "name": { "type": "string" },
+        "repoHash": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "languages": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["at", "source", "agent", "kind", "status"],
+        "properties": {
+          "at": { "type": "string", "format": "date-time" },
+          "source": { "enum": ["hook", "check", "ci"] },
+          "agent": { "enum": ["claude-code", "cursor", "codex", "unknown"] },
+          "kind": { "enum": ["tests", "build", "lint", "types", "file"] },
+          "status": { "enum": ["pass", "fail", "unverified", "suspicious"] },
+          "claim": { "type": "string" },
+          "command": { "type": "string" },
+          "reused": { "type": "boolean" },
+          "cached": { "type": "boolean" },
+          "durationMs": { "type": "integer", "minimum": 0 },
+          "tamper": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["type", "file", "line"],
+              "properties": {
+                "type": { "type": "string" },
+                "file": { "type": ["string", "null"] },
+                "line": { "type": ["integer", "null"] }
+              }
+            }
+          }
+        }
+      }
+    },
+    "repeats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["correctionId", "text", "forbid", "count", "lastAt"],
+        "properties": {
+          "correctionId": { "type": "integer" },
+          "text": { "type": "string" },
+          "forbid": { "type": ["string", "null"] },
+          "count": { "type": "integer", "minimum": 1 },
+          "lastAt": { "type": ["string", "null"], "format": "date-time" }
+        }
+      }
+    },
+    "corrections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "text", "createdAt", "repeats"],
+        "properties": {
+          "id": { "type": "integer" },
+          "text": { "type": "string" },
+          "forbid": { "type": "string" },
+          "prefer": { "type": "string" },
+          "createdAt": { "type": ["string", "null"], "format": "date-time" },
+          "repeats": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verified", "false", "unverified", "suspicious", "repeatedMistakes"],
+      "properties": {
+        "verified": { "type": "integer", "minimum": 0 },
+        "false": { "type": "integer", "minimum": 0 },
+        "unverified": { "type": "integer", "minimum": 0 },
+        "suspicious": { "type": "integer", "minimum": 0 },
+        "repeatedMistakes": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

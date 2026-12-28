@@ -37,6 +37,7 @@ Usage:
   npx @agentreceipts/recy check --transcript <file> Verify the last turn of a Claude Code transcript
   npx @agentreceipts/recy stats                     Recy's record here: claims verified, caught as false, unverified
   npx @agentreceipts/recy log                       Show Recy's recent decisions in this project
+  npx @agentreceipts/recy export --json [--out f]   Recy's record as JSON for dashboards (--redact drops claim text)
   npx @agentreceipts/recy remember "<correction>"   Save a correction, e.g. "use pnpm instead of npm"
   npx @agentreceipts/recy memory                    List saved corrections
   npx @agentreceipts/recy forget <id>               Delete a saved correction
@@ -85,8 +86,8 @@ function readStdin() {
 
 function check(text, cwd, commandsRun = null, transcript = {}, hookMode = false, source) {
   const claims = extractClaims(text);
-  const { runs = null, lastEditAt = -1, turnStartedAt = null, actions = null } = transcript;
-  return verifyClaims(claims, { cwd, commandsRun, runs, lastEditAt, since: turnStartedAt, config: loadConfig(cwd), hookMode, actions, source });
+  const { runs = null, lastEditAt = -1, turnStartedAt = null, actions = null, agent } = transcript;
+  return verifyClaims(claims, { cwd, commandsRun, runs, lastEditAt, since: turnStartedAt, config: loadConfig(cwd), hookMode, actions, source, agent });
 }
 
 // Mistakes the user corrected, plus installing with another package manager than the project's
@@ -440,6 +441,24 @@ function cmdStats() {
   console.log(formatStats(computeStats(readDecisions(cwd, 500), loadMemory(cwd).corrections), { color: useColor() }));
 }
 
+// export [--json] [--out file] [--redact]: Recy's record as versioned JSON (docs/schema.md).
+async function cmdExport(argv) {
+  const args = [...argv];
+  const out = option(args, '--out');
+  const redact = args.includes('--redact');
+  const unknown = args.filter((a) => a !== '--json' && a !== '--redact');
+  if (unknown.length) {
+    console.error(`Unknown option: ${unknown[0]}\nUsage: npx @agentreceipts/recy export --json [--out file] [--redact]`);
+    process.exit(1);
+  }
+  const { buildExport } = await import('../src/export.js');
+  const json = JSON.stringify(buildExport(process.cwd(), { redact, version: PKG.version }), null, 2) + '\n';
+  if (!out) return process.stdout.write(json);
+  writeFileSync(out, json);
+  const n = JSON.parse(json).decisions.length;
+  console.error(`Wrote ${n} decision${n === 1 ? '' : 's'} to ${out}${redact ? ' (claim and command text removed)' : ''}.`);
+}
+
 function cmdRemember(args) {
   const text = args.join(' ').trim();
   if (!text) return console.log('Usage: npx @agentreceipts/recy remember "use pnpm instead of npm"');
@@ -471,6 +490,7 @@ const commands = {
   uninstall: cmdUninstall,
   log: cmdLog,
   stats: cmdStats,
+  export: cmdExport,
   // mcp [--cwd <project>]: agent apps don't always start servers inside the project folder
   mcp: async (args) => {
     const { startServer } = await import('../src/mcp.js');

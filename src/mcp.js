@@ -49,11 +49,19 @@ const TOOLS = [
 
 const text = (t, isError = false) => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
 
-export function callTool(name, args, { cwd, version }) {
+// Which agent is asking, from the name the MCP client gives when it connects.
+export function agentFromClient(name = '') {
+  if (/cursor/i.test(name)) return 'cursor';
+  if (/codex/i.test(name)) return 'codex';
+  if (/claude[-\s]?code/i.test(name)) return 'claude-code';
+  return 'unknown';
+}
+
+export function callTool(name, args, { cwd, version, agent = 'unknown' }) {
   switch (name) {
     case 'verify_claims': {
       if (typeof args?.message !== 'string' || !args.message.trim()) return text('message is required', true);
-      const results = verifyClaims(extractClaims(args.message), { cwd, config: loadConfig(cwd), source: 'mcp' });
+      const results = verifyClaims(extractClaims(args.message), { cwd, config: loadConfig(cwd), source: 'mcp', agent });
       return {
         content: [
           { type: 'text', text: formatReport(results) },
@@ -87,6 +95,7 @@ export function handle(msg, ctx) {
   switch (msg.method) {
     case 'initialize': {
       const asked = msg.params?.protocolVersion;
+      ctx.agent = agentFromClient(msg.params?.clientInfo?.name);
       return reply({
         protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
         capabilities: { tools: {} },
