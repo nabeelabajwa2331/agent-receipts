@@ -214,3 +214,9 @@ test('collective claims with a list, and checkmark summaries', () => {
   assert.deepEqual(kinds('All checks pass: not yet, CI is still running.'), []);
   assert.deepEqual(kinds('Tests ✅ once CI finishes.'), []);
 });
+
+test('scoped claims can name a part with digits ("Phase-1 tests"), numbers still mean the whole suite', () => {
+  assert.equal(extractClaims('All 13 Phase-1 tests pass.')[0].scoped, true);
+  assert.equal(extractClaims('The v2 tests pass.')[0].scoped, true);
+  assert.equal(extractClaims('All 13 tests pass.')[0].scoped, undefined);
+});

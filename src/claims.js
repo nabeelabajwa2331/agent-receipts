@@ -145,7 +145,8 @@ const WHOLE_SUITE_WORDS = new Set([
 function isScopedTests(sentence, match) {
   if (/^\s*(?:all|the\s+(?:full|entire|whole))\b/i.test(match[0]) || !/^\s*tests?\b/i.test(match[0])) return false;
   const prev = sentence.slice(0, match.index).trim().split(/\s+/).pop() || '';
-  if (!/^[a-z-]+$/i.test(prev)) return false; // start of sentence, a number, a path, punctuation
+  // a word starting with a letter ("parser", "phase-1", "v2"), not a number, a path or punctuation
+  if (!/^[a-z][\w-]*$/i.test(prev)) return false;
   return !WHOLE_SUITE_WORDS.has(prev.toLowerCase());
 }
 

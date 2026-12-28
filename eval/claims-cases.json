@@ -57,6 +57,7 @@
   { "text": "Test files renamed away (to `.bak`) are caught.", "expect": [] },
   { "text": "I updated .gitignore and created .env.example.", "expect": ["file:.gitignore", "file:.env.example"] },
   { "text": "Added a new .prettierrc for the repo.", "expect": ["file:.prettierrc"] },
+  { "text": "All 13 Phase-1 tests pass.", "expect": ["tests"] },
 
   { "text": "Tests should pass once you install the dependencies.", "expect": [] },
   { "text": "I couldn't get the tests to pass.", "expect": [] },
