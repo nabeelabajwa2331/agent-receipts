@@ -1,0 +1,30 @@
+# Changelog
+
+## 0.3.0
+
+### Catching more, blaming less
+- **Every scoped claim counts.** "Client tests pass and server tests pass" checks both parts; before, the second was dropped.
+- **Honest failures aren't false claims.** "42 passed, 2 failed" is reported as 📝 *admitted failures* instead of a false "tests pass", so the agent isn't sent back for telling the truth.
+- **Test tampering is caught.** A passing check becomes 🕵️ *suspicious* when the agent's edits added `.skip`/`.only` (or `xit`, `pytest.mark.skip`, `t.Skip`, `#[ignore]`, `test.todo`), deleted or renamed test files, weakened scripts (`|| true`, `--passWithNoTests`, excluded tests) or lowered coverage thresholds, or when fewer tests pass than last time. Suspicious claims send the agent back once, like false ones. Tampering without any claim is shown to you as a warning only.
+- **Better recall.** Collective lists ("All checks are green: tests, lint and build"), checkmark summaries ("Tests ✅"), `./...` paths and names like "Phase-1 tests" are understood.
+- **Fewer false positives.** Code like `.skip`, `it.skip`, `console.log` or `.bak` is no longer read as a file name, and long extensions like `.env.example` are kept whole.
+- **Windows:** commands the agent runs through PowerShell count the same as Bash.
+
+### New: more agents
+- **GitHub Action** (`action.yml`) checks the claims in an AI-written PR's description and looks for tampering in the PR's diff. The result appears in the job summary. `fail-on: false | suspicious | both`. The PR description is passed as data, never run.
+- **`recy check`** gained `--format text|json|markdown`, `--base <ref>` (tampering checked against a PR's base), `--fail-on` and `--json-out`.
+- **`recy mcp`**, an MCP server for Cursor, Codex and Claude Desktop, with no dependencies. Tools: `verify_claims`, `get_stats`, `list_memory`, `add_memory`.
+- **Transcript adapters:** one internal shape for every agent. Claude Code is built in, and other files are read as plain text. A Codex adapter waits for Codex to document its session format.
+
+### New: data for dashboards
+- **`recy export --json [--out file] [--redact]`** writes Recy's record as versioned JSON (`schemaVersion: 1`, spec in `docs/schema.md` and `docs/schema.v1.json`). It never contains file contents, command output, env values, absolute paths or the git remote URL. `--redact` also drops claim and command text. Decisions now record which agent made the claim.
+- **`recy import-memory <file>`** merges team corrections, dedupes them by text and marks them *shared*, so the agent is warned they may not come from the current user.
+- **Benchmark:** `eval/benchmark.mjs` reports how many claims in a folder of saved transcripts were verified, false, suspicious or unverified, per claim kind. Only a synthetic sample is included.
+
+### Evaluation
+- New dev-set cases for every claim-parsing change (92 cases, 100% precision and recall). The held-out set is unchanged.
+- `eval/claims-independent.json` is a place for cases written by people who haven't read the code, reported separately.
+
+## 0.2.4 and earlier
+
+See the [commit history](https://github.com/nabeelabajwa2331/agent-receipts/commits/main).
