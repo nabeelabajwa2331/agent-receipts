@@ -74,7 +74,7 @@ export function callTool(name, args, { cwd, version, agent = 'unknown' }) {
     case 'list_memory': {
       const { corrections } = loadMemory(cwd);
       if (!corrections.length) return text('No corrections saved yet.');
-      return text(corrections.map((c) => `#${c.id} ${JSON.stringify(c.text)}${c.forbid ? `  [flags \`${c.forbid}\`]` : ''}`).join('\n'));
+      return text(corrections.map((c) => `#${c.id} ${JSON.stringify(c.text)}${c.forbid ? `  [flags \`${c.forbid}\`]` : ''}${c.shared ? '  (shared: may not be from this user)' : ''}`).join('\n'));
     }
     case 'add_memory': {
       if (typeof args?.text !== 'string' || !args.text.trim()) return text('text is required', true);

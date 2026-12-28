@@ -11,6 +11,7 @@ import {
   isCorrection,
   addCorrection,
   removeCorrection,
+  importCorrections,
   loadMemory,
   memoryContext,
   isMemoryShared,
@@ -41,6 +42,7 @@ Usage:
   npx @agentreceipts/recy remember "<correction>"   Save a correction, e.g. "use pnpm instead of npm"
   npx @agentreceipts/recy memory                    List saved corrections
   npx @agentreceipts/recy forget <id>               Delete a saved correction
+  npx @agentreceipts/recy import-memory <file>      Add team corrections from a file (marked as shared)
   npx @agentreceipts/recy trust [--yes]             Review and approve .receipts.json commands and env
   npx @agentreceipts/recy hook                      Run as a Claude Code hook (reads JSON on stdin)
   npx @agentreceipts/recy mcp                       Run as an MCP server for Cursor, Codex, Claude Desktop (stdio)
@@ -169,7 +171,7 @@ function onPrompt(input, cwd) {
       : `🧾 Recy saved correction #${saved.id} as a reminder for the agent (no term to check automatically). Tip: put the exact word in \`backticks\` to have it flagged.`;
   }
   const memory = loadMemory(cwd);
-  const context = memory.corrections.length ? memoryContext(memory, { shared: isMemoryShared(cwd) }) : null;
+  const context = memory.corrections.length ? memoryContext(memory, { shared: isMemoryShared(cwd, memory) }) : null;
   if (context) out.hookSpecificOutput = { hookEventName: 'UserPromptSubmit', additionalContext: context };
   if (Object.keys(out).length) console.log(JSON.stringify(out));
 }
@@ -474,8 +476,35 @@ function cmdMemory() {
   for (const c of corrections) {
     const rule = c.forbid ? `  [flags \`${c.forbid}\`]` : '';
     const reps = c.repeats ? `  (repeated ${c.repeats}x)` : '';
-    console.log(`#${c.id} "${c.text}"${rule}${reps}`);
+    console.log(`#${c.id} "${c.text}"${rule}${reps}${c.shared ? '  (shared)' : ''}`);
   }
+}
+
+// import-memory <file>: merge team corrections into .receipts/memory.json.
+function cmdImportMemory(args) {
+  const file = args[0];
+  if (!file) return console.log('Usage: npx @agentreceipts/recy import-memory <file.json>');
+  let data;
+  try {
+    data = JSON.parse(readFileSync(file, 'utf8').replace(/^﻿/, ''));
+  } catch (err) {
+    console.error(`Couldn't read ${file}: ${err.code === 'ENOENT' ? 'no such file' : err.message}`);
+    process.exit(1);
+  }
+  let result;
+  try {
+    result = importCorrections(process.cwd(), data);
+  } catch (err) {
+    console.error(`Couldn't import ${file}: ${err.message}`);
+    process.exit(1);
+  }
+  const { added, skipped, invalid } = result;
+  for (const c of added) console.log(`+ #${c.id} "${c.text}"${c.forbid ? `  [flags \`${c.forbid}\`]` : '  (reminder only)'}`);
+  console.log(
+    `Imported ${added.length} shared correction${added.length === 1 ? '' : 's'}` +
+      `${skipped ? `, ${skipped} already saved` : ''}${invalid ? `, ${invalid} invalid skipped` : ''}.`
+  );
+  if (added.length) console.log('Review them with `npx @agentreceipts/recy memory`; remove one with `forget <id>`.');
 }
 
 function cmdForget(args) {
@@ -499,6 +528,7 @@ const commands = {
   },
   remember: cmdRemember,
   memory: cmdMemory,
+  'import-memory': cmdImportMemory,
   forget: cmdForget,
   trust: cmdTrust,
 };
