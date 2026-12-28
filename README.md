@@ -54,7 +54,7 @@ Restart Claude Code once. Later upgrades (`npx @agentreceipts/recy@<version> ini
 | "lint is clean" | your lint script, `go vet`, `make lint` |
 | "no type errors" | your typecheck script or `tsc --noEmit` |
 | "I updated `src/api.js`" | the file exists and really changed (git, or on disk for ignored files) |
-| *(any passing check)* | the agent's edits: new `.skip`/`.only`, deleted or renamed test files, `\|\| true` in scripts, lowered coverage thresholds |
+| *(any passing check)* | the agent's edits: new `.skip`/`.only`, deleted or renamed test files, `\|\| true` in scripts, lowered coverage thresholds, raised timeouts, fewer tests selected |
 
 It reads claims carefully. "Tests **should** pass", questions, instructions, quoted text and work someone else did are ignored. "**Client** tests pass" checks only `client/`. "**All** tests pass" checks every part of a monorepo.
 

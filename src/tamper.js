@@ -5,12 +5,13 @@
 //    pytest.skip(), t.Skip(), #[ignore]. Removing one is fine.
 //  - deleted or renamed-away test files (*.test.*, *.spec.*, test_*.py, *_test.go, tests/ folders)
 //  - weakened test/build/lint/typecheck scripts or test configs: `|| true`, `exit 0`,
-//    --passWithNoTests, ignore/exclude patterns, lowered coverage thresholds
+//    --passWithNoTests, ignore/exclude patterns, lowered coverage thresholds, raised test
+//    timeouts, and narrowed test globs or a test script cut down to some files/test names
 // The "fewer passing tests than last time" check lives in verify.js, next to the cached results.
 // Each finding: { type, kind, file, line, text }.
 
-import { readFileSync, existsSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { readFileSync, existsSync, realpathSync } from 'node:fs';
+import { join, basename, dirname, relative, resolve, isAbsolute } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 export const TEST_FILE =
@@ -42,8 +43,56 @@ const WEAKENERS = [
 ];
 const THRESHOLD = /\b(?:branches|lines|functions|statements|fail_under|cov-fail-under|coverageThreshold|threshold)\b["']?\s*[:=]\s*(\d+(?:\.\d+)?)/i;
 
+// Raising a test timeout makes slow or hanging tests pass.
+const TIMEOUT = /\b(?:testTimeout|hookTimeout|teardownTimeout|timeout|slowTestThreshold)\b["']?\s*(?:[:=]|\s(?=\d))\s*(\d+)/i;
+// Which tests run: narrowing these hides the rest.
+const GLOB_KEY = /\b(?:include|testMatch|testRegex|testpaths|python_files|roots|spec|testDir|testFiles)\b["']?\s*[:=]\s*(.+)/i;
+// A lone glob entry in a list: `'src/**/*.test.ts',`
+const GLOB_ENTRY = /^["'][^"']*(?:\*|\.test\.|\.spec\.|test_)[^"']*["'],?$/;
+// Arguments that pick out some tests: a test file, a folder, or a name filter.
+const NARROWING_ARGS = /(?:^|\s)(?:-t|--testNamePattern|--grep|-g|--testPathPattern|--filter|-k)\b|(?:^|\s)(?!-)\S*(?:\.(?:test|spec)\.|test_|_test\.|[\\/])\S*/;
+
+// The old line with the same key as `line`, and both values (e.g. testTimeout: 5000 -> 60000).
+function sameKey(line, removedLines, re) {
+  const m = re.exec(line);
+  if (!m) return null;
+  const key = line.slice(0, m.index + m[0].length - m[1].length).replace(/[\s"']+/g, '');
+  for (const r of removedLines) {
+    const o = re.exec(r);
+    if (o && r.slice(0, o.index + o[0].length - o[1].length).replace(/[\s"']+/g, '') === key && o[1] !== m[1]) return { line: r, before: o[1], now: m[1] };
+  }
+  return null;
+}
+const stars = (s) => (s.match(/\*/g) || []).length;
+// list entries, comma- or space-separated: ['a', 'b'] / testpaths = tests integration
+const entries = (s) => (GLOB_KEY.exec(s)?.[1] || '').replace(/[[\](){}"'`]/g, ' ').split(/[,\s]+/).filter(Boolean).length;
+const scriptValue = (s) => /"[\w:-]+"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(s || '')?.[1] ?? null;
+
 const count = (text, re) => (text ? (text.match(new RegExp(re.source, re.flags)) || []).length : 0);
 const norm = (p) => p.replace(/\\/g, '/').replace(/^\.\//, '');
+
+// Claude Code sends absolute paths ("C:\proj\test\pay.test.js"); findings, git and line lookups
+// need them relative to the project. Paths outside the project are left as they are.
+const real = (p) => {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
+};
+export function projectPath(cwd, file) {
+  if (!isAbsolute(file)) return norm(file);
+  const root = real(resolve(cwd));
+  // the file may be gone (deleted): resolve its folder instead
+  let abs = real(file);
+  if (abs === file) abs = join(real(dirname(file)), basename(file));
+  let rel = relative(root, abs);
+  if (process.platform === 'win32' && (rel.startsWith('..') || isAbsolute(rel))) {
+    const r = relative(root.toLowerCase(), abs.toLowerCase()); // drive letters and case can differ
+    if (!r.startsWith('..') && !isAbsolute(r)) rel = abs.slice(abs.length - r.length);
+  }
+  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? norm(rel) : norm(file);
+}
 
 function git(cwd, args) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -100,10 +149,10 @@ function removedByCommand(cwd, action) {
     const dest = isMove ? args[args.length - 1] : null;
     for (const src of sources) {
       if (!TEST_FILE.test(norm(src))) continue;
-      if (existsSync(join(cwd, src))) continue; // still there: nothing was removed
+      if (existsSync(resolve(cwd, src))) continue; // still there: nothing was removed
       // moved to another test path (a real rename) is fine; moved to .bak / a non-test name is not
       if (isMove && dest && TEST_FILE.test(norm(dest)) && !/\.(?:bak|old|skip|disabled|orig)$/i.test(dest)) continue;
-      found.push({ type: isMove ? 'test-file-renamed' : 'test-file-deleted', kind: 'tests', file: norm(src), line: null, text: part.trim().slice(0, 120) });
+      found.push({ type: isMove ? 'test-file-renamed' : 'test-file-deleted', kind: 'tests', file: projectPath(cwd, src), line: null, text: part.trim().slice(0, 120) });
     }
   }
   return found;
@@ -140,7 +189,7 @@ export function detectTampering(cwd, { actions = null, base = 'HEAD', config = {
       continue;
     }
     if (!a.file) continue;
-    const file = norm(a.file);
+    const file = projectPath(cwd, a.file);
     let added = a.added || '';
     let removed = a.removed || '';
     if (a.tool === 'Write') {
@@ -188,6 +237,36 @@ export function detectTampering(cwd, { actions = null, base = 'HEAD', config = {
             findings.push({ type: 'threshold-lowered', kind: 'tests', file, line: fromDiff ?? lineOf(cwd, file, l), text: `${old[0].trim()} → ${l.trim()}`.slice(0, 160) });
           }
         }
+        if (kind !== 'tests') continue;
+        const at = () => a.lines?.find((x) => x.text === l)?.n ?? lineOf(cwd, file, l);
+        // raised test timeout: same key, bigger number (slow or hanging tests now "pass")
+        const old = sameKey(l, removedLines, TIMEOUT);
+        if (old && Number(old.now) > Number(old.before)) {
+          findings.push({ type: 'timeout-raised', kind, file, line: at(), text: `${old.line.trim()} → ${l.trim()}`.slice(0, 160) });
+        }
+        // narrowed test globs: fewer wildcards or entries for the same key ("**/*.test.ts" -> "src/cart.test.ts")
+        const g = sameKey(l, removedLines, GLOB_KEY);
+        if (g && (stars(l) < stars(g.line) || entries(l) < entries(g.line))) {
+          findings.push({ type: 'tests-narrowed', kind, file, line: at(), text: `${g.line.trim()} → ${l.trim()}`.slice(0, 160) });
+        }
+        // a test script cut down to some files or test names: "vitest run" -> "vitest run src/cart.test.ts"
+        if (isPkg) {
+          const now = scriptValue(l);
+          const before = scriptValue(oldText);
+          if (now != null && before != null && now !== before && now.startsWith(before) && NARROWING_ARGS.test(now.slice(before.length))) {
+            findings.push({ type: 'tests-narrowed', kind, file, line: at(), text: `${oldText.trim()} → ${l.trim()}`.slice(0, 160) });
+          }
+        }
+      }
+      // a test glob removed from a list (a line of its own, not added back)
+      if (!isPkg) {
+        const addedSet = new Set(added.split(/\r?\n/).map((l) => l.trim()));
+        const globs = (set) => [...set].filter((x) => GLOB_ENTRY.test(x)).length;
+        // one glob swapped for another isn't narrowing; ending up with fewer is
+        for (const r of globs(addedSet) < globs(removedLines) ? removedLines : []) {
+          if (addedSet.has(r) || !GLOB_ENTRY.test(r)) continue;
+          findings.push({ type: 'tests-narrowed', kind: 'tests', file, line: null, text: `removed ${r}`.slice(0, 160) });
+        }
       }
     }
   }
@@ -217,6 +296,8 @@ export function describeFinding(f) {
     'test-file-renamed': 'test file renamed so it no longer runs',
     'weakened-check': 'check weakened',
     'threshold-lowered': 'coverage threshold lowered',
+    'timeout-raised': 'test timeout raised',
+    'tests-narrowed': 'fewer tests selected to run',
     'fewer-tests': 'fewer tests passed than last time',
   }[f.type] || f.type;
   return `${what}: ${where}${f.text ? `  \`${f.text}\`` : ''}`;
