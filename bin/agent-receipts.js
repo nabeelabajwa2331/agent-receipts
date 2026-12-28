@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { extractClaims } from '../src/claims.js';
 import { readTranscript } from '../src/transcript.js';
 import { verifyClaims, loadConfig, subprojects } from '../src/verify.js';
-import { formatReport, formatAgentFeedback, summarize } from '../src/report.js';
+import { formatReport, formatAgentFeedback, summarize, problemCount } from '../src/report.js';
 import {
   isCorrection,
   addCorrection,
@@ -82,8 +82,8 @@ function readStdin() {
 
 function check(text, cwd, commandsRun = null, transcript = {}, hookMode = false) {
   const claims = extractClaims(text);
-  const { runs = null, lastEditAt = -1, turnStartedAt = null } = transcript;
-  return verifyClaims(claims, { cwd, commandsRun, runs, lastEditAt, since: turnStartedAt, config: loadConfig(cwd), hookMode });
+  const { runs = null, lastEditAt = -1, turnStartedAt = null, actions = null } = transcript;
+  return verifyClaims(claims, { cwd, commandsRun, runs, lastEditAt, since: turnStartedAt, config: loadConfig(cwd), hookMode, actions });
 }
 
 // Mistakes the user corrected, plus installing with another package manager than the project's
@@ -111,7 +111,7 @@ function cmdCheck(args) {
   const results = check(text, cwd, commands, transcript);
   const repeats = allRepeats(cwd, actions);
   console.log(formatReport(results, repeats, { color: useColor() }));
-  process.exit(summarize(results).fail + repeats.length > 0 ? 1 : 0);
+  process.exit(problemCount(results) + repeats.length > 0 ? 1 : 0);
 }
 
 // UserPromptSubmit: save corrections and remind the agent of past ones. Kept tiny: it runs on
@@ -148,7 +148,7 @@ function onStop(input, cwd) {
   if (results.length === 0 && repeats.length === 0) return;
   recordRepeats(cwd, repeats);
 
-  const problems = summarize(results).fail + repeats.length;
+  const problems = problemCount(results) + repeats.length;
   // stop_hook_active means we already sent the agent back once; don't loop forever.
   if (problems > 0 && !input.stop_hook_active) {
     console.log(JSON.stringify({ decision: 'block', reason: formatAgentFeedback(results, repeats) }));
