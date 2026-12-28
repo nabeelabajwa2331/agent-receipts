@@ -42,6 +42,7 @@ Usage:
   npx @agentreceipts/recy forget <id>               Delete a saved correction
   npx @agentreceipts/recy trust [--yes]             Review and approve .receipts.json commands and env
   npx @agentreceipts/recy hook                      Run as a Claude Code hook (reads JSON on stdin)
+  npx @agentreceipts/recy mcp                       Run as an MCP server for Cursor, Codex, Claude Desktop (stdio)
 
 In Claude Code, type *recy (or *recy log, *recy memory, *recy help) to ask Recy directly.
 `;
@@ -469,6 +470,12 @@ const commands = {
   uninstall: cmdUninstall,
   log: cmdLog,
   stats: cmdStats,
+  // mcp [--cwd <project>]: agent apps don't always start servers inside the project folder
+  mcp: async (args) => {
+    const { startServer } = await import('../src/mcp.js');
+    const cwd = option([...args], '--cwd') || process.env.RECY_PROJECT || process.cwd();
+    startServer({ cwd: resolve(cwd), version: PKG.version });
+  },
   remember: cmdRemember,
   memory: cmdMemory,
   forget: cmdForget,

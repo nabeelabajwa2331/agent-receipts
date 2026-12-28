@@ -123,6 +123,32 @@ jobs:
 
 Pin `@main` to a release tag or commit once you rely on it. The PR description is passed to Recy as data, never run as a command.
 
+## MCP: Cursor, Codex, Claude Desktop
+
+`recy mcp` is an MCP server, so any MCP-capable agent can ask Recy to check its claims before it says "done". Tools: `verify_claims(message)`, `get_stats()`, `list_memory()`, `add_memory(text)`. It runs only your project's own checks, never commands from the message.
+
+**Cursor** (`.cursor/mcp.json` in your project):
+
+```json
+{
+  "mcpServers": {
+    "recy": { "command": "npx", "args": ["-y", "@agentreceipts/recy", "mcp", "--cwd", "${workspaceFolder}"] }
+  }
+}
+```
+
+**Codex CLI** (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.recy]
+command = "npx"
+args = ["-y", "@agentreceipts/recy", "mcp"]
+```
+
+**Claude Desktop** (`claude_desktop_config.json`): the same `mcpServers` entry as Cursor, with `--cwd` set to your project's full path.
+
+Then tell the agent once: *"Before you say tests pass or a file changed, call `verify_claims` with your message."*
+
 ## Other agents and CI
 
 The automatic checking uses Claude Code hooks. With any other agent, or in CI, pass it the agent's message:
