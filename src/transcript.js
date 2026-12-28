@@ -8,8 +8,10 @@
 //
 // Each agent's format is an adapter: { name, detect(text), parse(text) }.
 // TODO(codex): add a Codex CLI session-log adapter once its format is publicly documented.
-// Its session files aren't covered by a published spec yet, so rather than guess the format,
-// Codex is supported through `recy check` / `recy mcp`, and plain text below.
+// Checked: there's no official spec for the ~/.codex/sessions rollout files, only community
+// reverse-engineering, and the format changes between releases (it mirrors codex-rs/protocol;
+// see openai/codex#2288). Rather than guess, Codex is supported through `recy mcp` and
+// `recy check`, and plain text below.
 
 import { readFileSync } from 'node:fs';
 import { claudeCode } from './adapters/claude-code.js';
