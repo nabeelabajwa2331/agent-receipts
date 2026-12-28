@@ -15,6 +15,13 @@ const pct = (n) => `${(n * 100).toFixed(1)}%`;
 // claims-cases.json is the development set (rules were tuned on it).
 // claims-holdout.json was written before tuning and is the honest score.
 const sets = [['development set', './claims-cases.json'], ['held-out set', './claims-holdout.json']];
+// Written by someone who hasn't read the code: the honest number (see eval/README.md). Skipped while empty.
+try {
+  const independent = JSON.parse(readFileSync(new URL('./claims-independent.json', import.meta.url), 'utf8'));
+  if (Array.isArray(independent) && independent.length) sets.push(['independent set', './claims-independent.json']);
+} catch {
+  /* not there yet */
+}
 const summary = [];
 const kindOf = (label) => (label.startsWith('file:') ? 'file' : label);
 
