@@ -123,7 +123,8 @@ export function handle(msg, ctx) {
 export function startServer({ cwd = process.cwd(), version = '0.0.0', input = process.stdin, output = process.stdout } = {}) {
   const ctx = { cwd, version };
   const rl = createInterface({ input, crlfDelay: Infinity });
-  rl.on('line', (line) => {
+  rl.on('line', (raw) => {
+    const line = raw.replace(/^﻿/, ''); // Windows PowerShell prefixes piped input with a BOM
     if (!line.trim()) return;
     let msg;
     try {

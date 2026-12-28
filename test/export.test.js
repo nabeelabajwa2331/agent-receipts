@@ -36,6 +36,7 @@ function project() {
   log({ at: '2026-12-29T09:01:00.000Z', source: 'mcp', kind: 'build', status: 'pass', claim: 'build ok', command: 'API_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123 npm run build' });
   log({ at: '2026-12-29T09:02:00.000Z', kind: 'tests', status: 'admitted', claim: '42 passed, 2 failed' }); // honest failure report
   log({ nonsense: true });
+  log({ at: '2026-12-29T09:03:00.000Z', source: 'hook', kind: 'lint', status: 'pass' }); // logged before `agent` existed
   return dir;
 }
 
@@ -48,12 +49,13 @@ test('export: real output validates against docs/schema.v1.json', () => {
   assert.equal(out.schemaVersion, 1);
   assert.equal(out.project.name, 'shop-api');
   assert.deepEqual(out.project.languages, ['javascript', 'typescript']);
-  assert.equal(out.decisions.length, 5, 'malformed log lines are left out');
-  assert.deepEqual(out.decisions.map((d) => d.status), ['fail', 'fail', 'suspicious', 'pass', 'admitted']);
-  assert.deepEqual(out.decisions.map((d) => d.source), ['check', 'check', 'hook', 'check', 'check'], 'mcp counts as check');
+  assert.equal(out.decisions.length, 6, 'malformed log lines are left out');
+  assert.deepEqual(out.decisions.map((d) => d.status), ['fail', 'fail', 'suspicious', 'pass', 'admitted', 'pass']);
+  assert.deepEqual(out.decisions.map((d) => d.source), ['check', 'check', 'hook', 'check', 'check', 'hook'], 'mcp counts as check');
+  assert.equal(out.decisions[5].agent, 'claude-code', 'old hook entries: the hook is Claude Code');
   assert.equal(out.decisions[2].durationMs, 813);
   assert.deepEqual(out.decisions[2].tamper, [{ type: 'skip-added', file: 'test/pay.test.js', line: 1 }]);
-  assert.deepEqual(out.stats, { verified: 1, false: 2, unverified: 0, suspicious: 1, admitted: 1, repeatedMistakes: 2 });
+  assert.deepEqual(out.stats, { verified: 2, false: 2, unverified: 0, suspicious: 1, admitted: 1, repeatedMistakes: 2 });
   assert.deepEqual(out.repeats, [{ correctionId: 1, text: 'never import `lodash`', forbid: 'lodash', count: 2, lastAt: '2026-12-28T16:20:00.000Z' }]);
   rmSync(dir, { recursive: true, force: true });
 });
@@ -70,7 +72,7 @@ test('export: no paths, secrets or remote URL; --redact drops claim and command 
 
   const file = join(dir, 'out.json');
   const r = recy(dir, ['export', '--json', '--redact', '--out', file]);
-  assert.match(r.stderr, /Wrote 5 decisions to .* \(claim and command text removed\)/);
+  assert.match(r.stderr, /Wrote 6 decisions to .* \(claim and command text removed\)/);
   const redacted = JSON.parse(readFileSync(file, 'utf8'));
   assert.deepEqual(validate(SCHEMA, redacted), []);
   assert.ok(redacted.decisions.every((d) => !('claim' in d) && !('command' in d)));

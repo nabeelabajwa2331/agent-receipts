@@ -141,7 +141,8 @@ function decisionOf(d, cwd, redact) {
   const out = {
     at: d.at,
     source: SOURCES.has(d.source) ? d.source : 'check', // `recy mcp` is an on-demand check
-    agent: AGENTS.has(d.agent) ? d.agent : 'unknown',
+    // older logs didn't record the agent; the hook only exists for Claude Code
+    agent: AGENTS.has(d.agent) ? d.agent : d.source === 'hook' ? 'claude-code' : 'unknown',
     kind: d.kind,
     status: d.status,
   };

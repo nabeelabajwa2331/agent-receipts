@@ -1,7 +1,7 @@
 // `recy mcp`, driven over stdin/stdout like a real MCP client would.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -56,6 +56,20 @@ test('MCP: initialize, list tools, and verify a false claim over stdio', async (
   const verify = r.get(3).result;
   assert.match(verify.content[0].text, /❌ "All tests pass"/);
   assert.equal(JSON.parse(verify.content[1].text).summary.false, 1);
+  rmSync(cwd, { recursive: true, force: true });
+});
+
+test('MCP: a BOM before the first message (Windows PowerShell pipes) is ignored, and the client is recorded', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'recy-mcp-'));
+  writeFileSync(join(cwd, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(1)"' } }));
+  mkdirSync(join(cwd, '.receipts'));
+  const r = await session(cwd, [
+    '﻿' + JSON.stringify(req(1, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'cursor-vscode', version: '1' } })),
+    req(2, 'tools/call', { name: 'verify_claims', arguments: { message: 'All tests pass.' } }),
+  ]);
+  assert.equal(r.get(1).result.serverInfo.name, 'recy');
+  const logged = JSON.parse(readFileSync(join(cwd, '.receipts/log.jsonl'), 'utf8').trim());
+  assert.deepEqual([logged.source, logged.agent, logged.status], ['mcp', 'cursor', 'fail']);
   rmSync(cwd, { recursive: true, force: true });
 });
 
