@@ -18,11 +18,19 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: [18, 20, 22]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
       - name: Unit tests
-        run: npm test
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee test-output.txt
+      # Job logs need a GitHub login; annotations are shown to everyone on the run page.
+      - name: Show failing tests as annotations
+        if: failure()
+        shell: bash
+        run: node .github/report-failures.mjs test-output.txt
       - name: Accuracy evaluation
         run: node eval/run-eval.mjs
