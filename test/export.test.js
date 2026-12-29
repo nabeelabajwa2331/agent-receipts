@@ -106,3 +106,23 @@ test('MCP decisions record which agent asked, from the client name', async () =>
   const { agentFromClient } = await import('../src/mcp.js');
   assert.deepEqual(['Cursor', 'codex-mcp-client', 'claude-code', 'Claude Desktop', undefined].map(agentFromClient), ['cursor', 'codex', 'claude-code', 'unknown', 'unknown']);
 });
+
+test('export: project-relative paths even when the folder is reached through a link (macOS /var -> /private/var)', async () => {
+  const { symlinkSync } = await import('node:fs');
+  const base = mkdtempSync(join(tmpdir(), 'recy-export-link-'));
+  const real = join(base, 'real');
+  mkdirSync(join(real, 'test'), { recursive: true });
+  mkdirSync(join(real, '.receipts'));
+  writeFileSync(join(real, 'test/pay.test.js'), "it.skip('charges', f)\n");
+  const link = join(base, 'link');
+  symlinkSync(real, link, 'junction');
+  const entry = (file) => JSON.stringify({ at: '2026-12-29T09:00:00.000Z', source: 'hook', kind: 'tests', status: 'suspicious', claim: `I updated ${join(file, '..', '..', 'src', 'api.js')}`, tamper: [{ type: 'skip-added', file, line: 1 }] });
+  // the log names the file through the link, Recy runs from the real folder (and the other way round)
+  for (const [cwd, file] of [[real, join(link, 'test', 'pay.test.js')], [link, join(real, 'test', 'pay.test.js')]]) {
+    writeFileSync(join(real, '.receipts/log.jsonl'), entry(file) + '\n');
+    const [d] = buildExport(cwd).decisions;
+    assert.deepEqual(d.tamper, [{ type: 'skip-added', file: 'test/pay.test.js', line: 1 }]);
+    assert.equal(d.claim, 'I updated src/api.js');
+  }
+  rmSync(base, { recursive: true, force: true });
+});

@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { readDecisions } from './state.js';
 import { loadMemory } from './memory.js';
 import { subprojects } from './verify.js';
+import { projectPath } from './tamper.js';
 
 export const SCHEMA_VERSION = 1;
 
@@ -121,6 +122,9 @@ export function scrub(text, cwd) {
   out = out.replace(ABS_PATH, (p) => {
     const norm = p.replace(/\\/g, '/');
     if (norm.toLowerCase().startsWith(root + '/')) return norm.slice(root.length + 1);
+    // the same folder through a link (macOS: /var is /private/var)
+    const rel = projectPath(cwd, p);
+    if (!isAbsolute(rel) && !/^(?:[A-Za-z]:|~|\/)/.test(rel)) return rel;
     return '<path>';
   });
   for (const re of SECRETS) out = out.replace(re, '<redacted>');
@@ -131,8 +135,9 @@ export function scrub(text, cwd) {
 function safeFile(file, cwd) {
   if (typeof file !== 'string') return null;
   if (!isAbsolute(file) && !/^[A-Za-z]:/.test(file)) return file.replace(/\\/g, '/');
-  const rel = relative(resolve(cwd), file);
-  return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel.replace(/\\/g, '/') : basename(file);
+  // projectPath compares real paths too (macOS: /var is /private/var; linked folders)
+  const rel = projectPath(cwd, file);
+  return isAbsolute(rel) || /^[A-Za-z]:/.test(rel) ? basename(file) : rel;
 }
 
 // ---- the export ------------------------------------------------------------------

@@ -83,9 +83,18 @@ const real = (p) => {
 export function projectPath(cwd, file) {
   if (!isAbsolute(file)) return norm(file);
   const root = real(resolve(cwd));
-  // the file may be gone (deleted): resolve its folder instead
-  let abs = real(file);
-  if (abs === file) abs = join(real(dirname(file)), basename(file));
+  // the file (or its folders) may not exist: resolve the nearest folder that does, keep the rest
+  let abs = file;
+  for (let dir = file, rest = ''; ; ) {
+    if (existsSync(dir)) {
+      abs = rest ? join(real(dir), rest) : real(dir);
+      break;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    rest = rest ? join(basename(dir), rest) : basename(dir);
+    dir = parent;
+  }
   let rel = relative(root, abs);
   if (process.platform === 'win32' && (rel.startsWith('..') || isAbsolute(rel))) {
     const r = relative(root.toLowerCase(), abs.toLowerCase()); // drive letters and case can differ
