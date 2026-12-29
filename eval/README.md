@@ -21,7 +21,7 @@ It measures two things:
 
 This is the most useful help for Recy's accuracy. Please:
 
-- **Don't read `src/claims.js` first.** Write the way coding agents (Claude Code, Cursor, Codex) actually end their turns.
+- **Write your sentences before looking at how Recy detects claims.** Sentences written without knowing its rules are the honest test. Write the way coding agents (Claude Code, Cursor, Codex) actually end their turns.
 - Mix **real claims** ("Done, all 54 tests pass", "Updated `src/auth.ts` and the build is green") with **non-claims** that look similar: hedges ("should pass once…"), questions, instructions, quotes, failures ("2 tests still fail"), other people's work ("the README says…").
 - 20 to 50 sentences is plenty. Real messages you've seen from agents are the best source (remove anything private).
 
