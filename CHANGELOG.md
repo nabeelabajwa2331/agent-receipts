@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+- **macOS fix:** `recy export` kept only a tampered file's name (`pay.test.js`) instead of its project path (`test/pay.test.js`) when the project's path goes through a link, as every path under `/var` or `/tmp` does on macOS. It now resolves real paths, also for files and folders that no longer exist. Claim text gets the same fix.
+- **Export on Linux:** a project folder given as a Windows path (`C:\…`, e.g. a log copied from Windows) is read correctly.
+- **CI:** failing tests appear as public annotations on the run page, and the workflow uses `actions/checkout` and `actions/setup-node` v5.
+
 ## 0.3.0
 
 ### Catching more, blaming less
