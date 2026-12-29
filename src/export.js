@@ -7,7 +7,7 @@
 // `redact: true` also drops the claim and command text.
 
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
-import { join, basename, relative, isAbsolute, resolve } from 'node:path';
+import { join, basename, relative, isAbsolute, resolve, win32 } from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { readDecisions } from './state.js';
@@ -112,7 +112,8 @@ const ABS_PATH = new RegExp(
 // One text field (a claim or a command) made safe to leave the machine.
 export function scrub(text, cwd) {
   if (typeof text !== 'string') return text;
-  const root = resolve(cwd).replace(/\\/g, '/').toLowerCase();
+  // a drive-letter folder is a Windows path on any OS (logs copied from Windows, WSL)
+  const root = (/^[A-Za-z]:[\\/]/.test(cwd) ? win32.resolve(cwd) : resolve(cwd)).replace(/\\/g, '/').toLowerCase();
   let out = text
     .replace(/(\/\/)[^\s/@:]+:[^\s/@]+@/g, '$1<redacted>@') // credentials in URLs
     .replace(/\b(password|passwd|pwd|secret|token|api[_-]?key|auth)(\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s"',;]+)/gi, '$1$2<redacted>')
