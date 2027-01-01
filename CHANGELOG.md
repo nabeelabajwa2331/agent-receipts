@@ -7,6 +7,7 @@
   - **Claude Code:** you're shown the list when the agent edits existing tests. The agent isn't sent back for it: the decision is yours.
   - The README shows how to make GitHub require that review with `CODEOWNERS`. Turn it off with `"reviewTestChanges": false` in `.receipts.json`.
   - Suggested by a reader of the launch post.
+- **What changed inside a test file.** Each changed test file in the review list says what the edit did: **fewer assertions** (3 → 1), a **weaker check** (`toEqual(…)` → `toBeTruthy()`, `assertEqual` → `assertTrue`), an **expected value changed** (`toBe(125)` → `toBe(120)`), or a **mock added** that may replace the real code (`vi.mock`, `.mockReturnValue`, `sinon.stub`, `@patch`…). They're notes for the reviewer, not "suspicious": such changes are often right.
 - **Snapshot updates are flagged** (also suggested there: one update can hide a lot of changed behaviour).
   - If the agent rewrites snapshots (`jest -u`, `vitest -u`/`--update`, `playwright test --update-snapshots`, `pytest --snapshot-update`, `cargo insta accept`, `UPDATE_SNAPSHOTS=1`, `go test -update`) and then says the tests pass, the claim is 🕵️ suspicious. The agent is sent back once to check the snapshot diff and say which outputs changed.
   - Changed snapshot files (`__snapshots__/*.snap`, `.ambr`, `.golden`, Playwright `-snapshots/` folders) are listed for review in PRs. They aren't called suspicious there, because snapshot updates are often intended. New snapshots aren't listed.

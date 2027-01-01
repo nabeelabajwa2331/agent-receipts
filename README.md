@@ -142,6 +142,22 @@ Pin `@main` to a release tag or commit once you rely on it. The PR description i
 
 Running the checks in CI, apart from the agent's session, means the agent can't decide whether its own work passed. One gap remains: an agent can make tests pass by *changing the tests*. Recy catches the known tricks (`.skip`, deleted tests, `|| true`…), but not a rewritten assertion like `toBe(125)` → `toBe(120)`. So Recy also lists **every change to existing tests or test setup** in the PR: changed, deleted or renamed test files, test configs (`vitest.config.*`, `jest.config.*`, `pytest.ini`…), the `test` script, and **snapshots** (`__snapshots__/*.snap`, `.ambr`, `.golden`). New test files aren't listed, because adding tests is good.
 
+Each changed test file also says **what changed inside it**, so the reviewer knows where to look:
+
+```
+👀 Needs review: existing tests or test setup changed. A pass only counts if these changes are right:
+   • test file test/pay.test.js: changed; 1 fewer assertion (2 → 1);
+     weaker check: `expect(await charge(125)).toEqual({ ok: true, total: 125 }) → expect(await charge(125)).toBeTruthy()`;
+     mock added (real code may no longer run): `vi.mock('../src/pay.js')`
+```
+
+- **Fewer assertions:** fewer `expect`/`assert` calls than before.
+- **Weaker check:** a strict check swapped for a loose one (`toEqual(…)` → `toBeTruthy()`, `assertEqual` → `assertTrue`).
+- **Expected value changed:** the same check, a different answer (`toBe(125)` → `toBe(120)`).
+- **Mock added:** `jest.mock`, `vi.mock`, `.mockReturnValue(…)`, `sinon.stub`, `@patch`, `mocker.patch`… The test may no longer run the code it's named after. Plain `jest.fn()` callbacks don't count.
+
+These are notes for the reviewer, not accusations: a changed value or a new mock is often right.
+
 Snapshots get extra care, because one update command can quietly accept many behaviour changes at once. If the agent runs `jest -u`, `vitest -u`, `pytest --snapshot-update`, `cargo insta accept` or the like and then says the tests pass, the claim is 🕵️ **suspicious**. It's sent back once to check the snapshot diff and explain which outputs changed.
 
 - `review-test-changes: warn` (the default) lists them under 👀 **Needs review** in the job summary.

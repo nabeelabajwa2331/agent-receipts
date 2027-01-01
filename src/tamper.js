@@ -315,15 +315,66 @@ export function detectTampering(cwd, { actions = null, base = 'HEAD', config = {
 // Each entry: { file, what: 'test'|'config'|'script', change: 'modified'|'deleted'|'renamed', onlyAdded?, renamedTo? }
 const isTestScriptLine = (l) => kindOfScript(l) === 'tests';
 
+// ---- what an edit did inside a test file (notes for the reviewer, not accusations) ----
+// Assertions: JS (expect, assert, t.is...), Python (assert, self.assertX), Go (t.Error/Fatal, assert./require.), Rust (assert!).
+const ASSERTION = /\bexpect\s*\(|\bassert(?:\.\w+)?\s*\(|^\s*assert\s+\S|\bself\.assert\w*\s*\(|\bt\.(?:is|not|deepEqual|true|false|equal|notEqual|assert|throws)\s*\(|\b(?:assert|require)\.\w+\s*\(|\bt\.(?:Errorf?|Fatalf?)\s*\(|\bassert(?:_eq|_ne)?!\s*\(/gm;
+// Exact checks, and the loose ones they get swapped for.
+// (the name must be followed by "(": `toBe` is not `toBeDefined`; `toThrow()` with nothing to match is loose)
+const STRONG = /\.(?:toBe|toEqual|toStrictEqual|toMatchObject|toHaveBeenCalledWith|toHaveBeenCalledTimes|toHaveLength|toContainEqual)\s*\(|\.toThrow(?:Error)?\s*\(\s*[^)\s]|\bassert(?:Equal|Equals|DictEqual|ListEqual|CountEqual|Raises)\b|\bassert\.(?:equal|strictEqual|deepEqual|deepStrictEqual|throws)\b|\bassert_eq!/;
+const WEAK = /\.(?:toBeDefined|toBeTruthy|toBeFalsy|toBeInstanceOf)\s*\(|\.not\.(?:toBeNull|toBeUndefined|toThrow)\s*\(|\bexpect\.any(?:thing)?\s*\(|\bassert(?:True|False|IsNotNone|IsNone|Is)\b|\bassert\.(?:ok|notEqual)\b|^\s*assert\s+\w+\s*$/m;
+// Mocks that replace real code (the test may no longer run what it claims to test).
+const MOCK = /\b(?:jest|vi)\.(?:mock|doMock|unstable_mockModule|stubGlobal)\s*\(|\.mock(?:Implementation|ReturnValue|ResolvedValue|RejectedValue)(?:Once)?\s*\(|\bsinon\.(?:stub|mock|fake|replace)\b|\b(?:mock\.patch|mocker\.patch|monkeypatch\.setattr)\b|@(?:mock\.)?patch\s*\(|\bnock\s*\(/;
+const countOf = (text, re) => (text.match(new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g')) || []).length;
+
+// The call an expectation is about, without its value: `expect(total).toBe(` for `expect(total).toBe(125)`.
+const checkTarget = (line) => /^(.*?\.(?:toBe|toEqual|toStrictEqual|toHaveLength|toHaveBeenCalledTimes)\s*\()(.*)\)\s*;?\s*$/.exec(line.trim()) || /^(\s*self\.assertEqual\s*\([^,]+,)(.*)\)\s*$/.exec(line.trim()) || /^(\s*assert\s+.+?==)(.+)$/.exec(line.trim());
+
+export function reviewNotes(added, removed) {
+  const notes = [];
+  const before = removed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const after = added.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const afterSet = new Set(after);
+  const gone = before.filter((l) => !afterSet.has(l));
+  const beforeSet = new Set(before);
+  const fresh = after.filter((l) => !beforeSet.has(l));
+  // expected value changed: same check, different value (toBe(125) -> toBe(120))
+  for (const old of gone) {
+    const o = checkTarget(old);
+    if (!o) continue;
+    const now = fresh.find((l) => checkTarget(l)?.[1] === o[1] && checkTarget(l)[2] !== o[2]);
+    if (now) notes.push({ type: 'expected-value-changed', text: `${old} → ${now}` });
+  }
+  // a strict check replaced by a loose one (toBe(125) -> toBeDefined())
+  const weakened = gone.filter((l) => STRONG.test(l)).length > fresh.filter((l) => STRONG.test(l)).length;
+  const loosened = fresh.filter((l) => WEAK.test(l)).length > gone.filter((l) => WEAK.test(l)).length;
+  if (weakened && loosened) notes.push({ type: 'weaker-assertion', text: `${gone.find((l) => STRONG.test(l))} → ${fresh.find((l) => WEAK.test(l))}` });
+  for (const l of fresh.filter((x) => MOCK.test(x)).slice(0, 2)) if (!gone.some((g) => g === l)) notes.push({ type: 'mock-added', text: l });
+  return { notes, assertionsBefore: countOf(removed, ASSERTION), assertionsAfter: countOf(added, ASSERTION) };
+}
+
+function describeNote(n) {
+  if (n.type === 'fewer-assertions') return `${n.before - n.after} fewer assertion${n.before - n.after === 1 ? '' : 's'} (${n.before} → ${n.after})`;
+  const label = { 'expected-value-changed': 'expected value changed', 'weaker-assertion': 'weaker check', 'mock-added': 'mock added (real code may no longer run)' }[n.type] || n.type;
+  return `${label}: \`${String(n.text).slice(0, 110)}\``;
+}
+
 export function testChanges(cwd, { actions = null, base = 'HEAD', config = {} } = {}) {
   if (config.reviewTestChanges === false) return [];
   const source = actions ? actions : diffActions(cwd, base);
   const byFile = new Map();
-  const add = (entry) => {
+  const asserts = new Map(); // file -> { before, after } summed over every edit of it
+  const add = (entry, edit) => {
     const prev = byFile.get(entry.file);
     // a later delete/rename outranks a modification of the same file; onlyAdded holds only if every edit only added
-    if (!prev) byFile.set(entry.file, entry);
+    if (!prev) byFile.set(entry.file, { ...entry, notes: [] });
     else byFile.set(entry.file, { ...prev, ...(entry.change !== 'modified' ? { change: entry.change, renamedTo: entry.renamedTo } : {}), onlyAdded: !!(prev.onlyAdded && entry.onlyAdded) || undefined });
+    // what the edit did inside a test file: weaker or changed checks, new mocks, fewer assertions
+    if (edit && entry.what === 'test' && entry.change === 'modified') {
+      const r = reviewNotes(edit.added, edit.removed);
+      byFile.get(entry.file).notes.push(...r.notes);
+      const a = asserts.get(entry.file) || { before: 0, after: 0 };
+      asserts.set(entry.file, { before: a.before + r.assertionsBefore, after: a.after + r.assertionsAfter });
+    }
   };
   const kindOf = (file, added, removed) => {
     if (basename(file) === 'package.json') {
@@ -350,7 +401,7 @@ export function testChanges(cwd, { actions = null, base = 'HEAD', config = {} } 
       if (!what) continue;
       if (a.deleted) add({ file, what, change: 'deleted' });
       else if (a.renamedFrom && norm(a.renamedFrom) !== norm(a.renamedTo || '')) add({ file, what, change: 'renamed', renamedTo: norm(a.renamedTo || '') });
-      else add({ file, what, change: 'modified', ...(a.removed ? {} : { onlyAdded: true }) });
+      else add({ file, what, change: 'modified', ...(a.removed ? {} : { onlyAdded: true }) }, { added: a.added || '', removed: a.removed || '' });
       continue;
     }
     if (!a.file) continue;
@@ -369,16 +420,24 @@ export function testChanges(cwd, { actions = null, base = 'HEAD', config = {} } 
       const newLines = (a.added || '').split(/\r?\n/).filter(isTestScriptLine).map((l) => l.trim());
       if (newLines.every((l) => oldLines.has(l)) && oldLines.size <= newLines.length) continue;
     }
-    add({ file, what, change: 'modified', ...(removed.trim() ? {} : { onlyAdded: true }) });
+    add({ file, what, change: 'modified', ...(removed.trim() ? {} : { onlyAdded: true }) }, { added: a.added || '', removed });
   }
-  return [...byFile.values()].map((e) => Object.fromEntries(Object.entries(e).filter(([, v]) => v !== undefined)));
+  for (const [file, { before: b, after: n }] of asserts) {
+    const e = byFile.get(file);
+    if (n < b && e.change === 'modified') e.notes.unshift({ type: 'fewer-assertions', before: b, after: n });
+  }
+  return [...byFile.values()].map((e) => {
+    const seen = new Set();
+    const notes = e.notes.filter((x) => !seen.has(`${x.type}|${x.text}`) && seen.add(`${x.type}|${x.text}`));
+    return Object.fromEntries(Object.entries({ ...e, notes: notes.length ? notes : undefined }).filter(([, v]) => v !== undefined));
+  });
 }
 
 export function describeTestChange(c) {
   if (c.what === 'snapshot' && c.change === 'updated') return `snapshots rewritten by ${c.file}: check that every changed output is intended`;
   const what = { test: 'test file', config: 'test config', script: 'test script in', snapshot: 'snapshot' }[c.what];
   const how = c.change === 'renamed' ? `renamed to ${c.renamedTo}` : c.change === 'deleted' ? 'deleted' : c.onlyAdded ? 'lines added' : 'changed';
-  return `${what} ${c.file}: ${how}`;
+  return `${what} ${c.file}: ${how}${c.notes?.length ? `; ${c.notes.map(describeNote).join('; ')}` : ''}`;
 }
 
 // "Tests  55 passed (55)", "ℹ pass 55", "55 passing", "Tests: 55 passed", "== 55 passed in 2s =="

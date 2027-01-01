@@ -33,7 +33,10 @@ test('a rewritten assertion is listed for review, though no tamper rule catches 
   commit(git, 'match the wrong total');
   const out = JSON.parse(run(dir, 'All tests pass.', '--format', 'json', '--base', 'main').stdout);
   assert.equal(out.results[0].status, 'pass', 'nothing was skipped, so it is not "suspicious"');
-  assert.deepEqual(out.testChanges, [{ file: 'test/cart.test.js', what: 'test', change: 'modified' }]);
+  assert.deepEqual(out.testChanges, [{
+    file: 'test/cart.test.js', what: 'test', change: 'modified',
+    notes: [{ type: 'expected-value-changed', text: "it('adds tax', () => expect(total).toBe(125)) → it('adds tax', () => expect(total).toBe(120))" }],
+  }]);
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -166,5 +169,42 @@ test('in a PR, changed snapshot files are listed for review (not suspicious: upd
   const out = JSON.parse(run(dir, 'All tests pass.', '--format', 'json', '--base', 'main').stdout);
   assert.equal(out.results[0].status, 'pass');
   assert.deepEqual(out.testChanges.map((c) => `${c.file}:${c.what}`).sort(), ['src/__snapshots__/Button.test.tsx.snap:snapshot', 'tests/golden/report.golden:snapshot']);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('review notes: fewer assertions, weaker checks, changed expected values, new mocks', async () => {
+  const { reviewNotes } = await import('../src/tamper.js');
+  const types = (added, removed) => reviewNotes(added, removed).notes.map((n) => n.type);
+  // a check removed: 3 assertions -> 1
+  const three = "expect(total).toBe(125)\nexpect(tax).toBe(25)\nexpect(items).toHaveLength(2)";
+  const r = reviewNotes('expect(total).toBe(125)', three);
+  assert.deepEqual([r.assertionsBefore, r.assertionsAfter], [3, 1]);
+  // a strict check swapped for a loose one
+  assert.deepEqual(types('expect(total).toBeDefined()', 'expect(total).toBe(125)'), ['weaker-assertion']);
+  assert.deepEqual(types('self.assertTrue(total)', 'self.assertEqual(total, 125)'), ['weaker-assertion']);
+  // the expected value changed (the commenter's example)
+  assert.deepEqual(types('expect(total).toBe(120)', 'expect(total).toBe(125)'), ['expected-value-changed']);
+  assert.deepEqual(types('self.assertEqual(total, 120)', 'self.assertEqual(total, 125)'), ['expected-value-changed']);
+  assert.deepEqual(types('assert total == 120', 'assert total == 125'), ['expected-value-changed']);
+  // mocks that replace real code; plain callbacks are fine
+  assert.deepEqual(types("vi.mock('../payment')", ''), ['mock-added']);
+  assert.deepEqual(types('charge.mockResolvedValue({ ok: true })', ''), ['mock-added']);
+  assert.deepEqual(types("@patch('shop.payment.charge')", ''), ['mock-added']);
+  assert.deepEqual(types('const onClick = jest.fn()', ''), [], 'a jest.fn() callback is normal');
+  // stronger or unchanged checks: nothing to note
+  assert.deepEqual(types('expect(total).toBe(125)', 'expect(total).toBeDefined()'), []);
+  assert.deepEqual(types("expect(total).toBe(125)\nexpect(tax).toBe(25)", 'expect(total).toBe(125)'), []);
+});
+
+test('review notes reach the PR summary, summed over the whole file', () => {
+  const { dir, git } = repo({
+    'package.json': { scripts: { test: PASS } },
+    'test/pay.test.js': "import { charge } from '../src/pay.js'\nit('charges', async () => {\n  expect(await charge(125)).toEqual({ ok: true, total: 125 })\n  expect(log).toHaveBeenCalledWith('charged 125')\n})\n",
+  });
+  git('git checkout -q -b pr');
+  writeFileSync(join(dir, 'test/pay.test.js'), "import { charge } from '../src/pay.js'\nvi.mock('../src/pay.js')\nit('charges', async () => {\n  expect(await charge(125)).toBeTruthy()\n})\n");
+  commit(git, 'make it pass');
+  const md = run(dir, 'All tests pass.', '--format', 'markdown', '--base', 'main').stdout;
+  assert.match(md, /test file test\/pay\.test\.js: changed; 1 fewer assertion \(2 → 1\); weaker check: `expect\(await charge\(125\)\)\.toEqual\(\{ ok: true, total: 125 \}\) → expect\(await charge\(125\)\)\.toBeTruthy\(\)`; mock added \(real code may no longer run\): `vi\.mock\('\.\.\/src\/pay\.js'\)`/);
   rmSync(dir, { recursive: true, force: true });
 });
