@@ -96,7 +96,8 @@ test('same code as the last check: the earlier result is reused instead of re-ru
   const dir = project('cache', { 'package.json': pkg(`node -e "${script.replace(/"/g, '\\"')}"`), '.gitignore': '.receipts/\n' });
   spawnSync('git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -q -m init', { cwd: dir, shell: true });
   mkdirSync(join(dir, '.receipts'));
-  const run = () => verifyClaims(extractClaims('All tests pass.'), { cwd: dir, config: {}, hookMode: true })[0];
+  // hook mode waits for other test runs; test files run in parallel, so don't wait here
+  const run = () => verifyClaims(extractClaims('All tests pass.'), { cwd: dir, config: { waitForOtherRunsSeconds: 0 }, hookMode: true })[0];
   assert.equal(run().status, 'pass');
   const second = run();
   assert.equal(second.cached, true);

@@ -30,6 +30,20 @@ const MARKERS = [
 
 const SCRIPT_KINDS = { test: 'tests', build: 'build', lint: 'lint', typecheck: 'types', 'type-check': 'types', types: 'types', tsc: 'types' };
 const TEST_CONFIG = /(?:^|[\\/])(?:(?:vitest|vite|jest|karma|playwright)\.config\.[cm]?[jt]s|jest\.config\.json|\.mocharc(?:\.[a-z]+)?|pytest\.ini|tox\.ini|setup\.cfg|pyproject\.toml|conftest\.py)$/i;
+// Snapshot files: the "expected output" of snapshot tests (Jest/Vitest .snap, syrupy .ambr, Go/other
+// golden files, insta snapshots, Playwright screenshot folders). Updating them can hide a behaviour change.
+export const SNAPSHOT_FILE = /(?:^|[\\/])__snapshots__[\\/]|\.(?:snap|ambr|golden)$|(?:^|[\\/])snapshots[\\/][^\\/]+\.snap\.new$|-snapshots[\\/]/i;
+// Commands that rewrite snapshots so they match whatever the code now produces.
+const RUNNER = String.raw`(?:jest|vitest|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test(?::\S+)?|npx\s+(?:jest|vitest)|playwright\s+test)`;
+const SNAPSHOT_UPDATE = [
+  new RegExp(String.raw`\b${RUNNER}\b[^\n;&|]*\s(?:-u|--update(?:Snapshots?|-snapshots)?|--updateSnapshot)\b`, 'i'),
+  /\bpytest\b[^\n;&|]*\s--snapshot-update\b/i, // syrupy
+  /\bcargo\s+insta\s+(?:accept|review)\b|\bcargo\s+insta\s+test\b[^\n;&|]*--accept\b/i,
+  /\b(?:UPDATE_SNAPSHOTS?|UPDATE_GOLDEN|GOLDEN_UPDATE|INSTA_UPDATE)=(?:1|true|always|yes)\b/i,
+  /\bgo\s+test\b[^\n;&|]*\s-(?:update|golden)\b/i,
+];
+export const isSnapshotUpdate = (command) => SNAPSHOT_UPDATE.some((re) => re.test(command || ''));
+
 // Ways to make a check pass without fixing anything.
 const WEAKENERS = [
   /\|\|\s*(?:true|exit\s+0|:)(?=\s|$|["'])/g,
@@ -187,6 +201,10 @@ export function detectTampering(cwd, { actions = null, base = 'HEAD', config = {
   for (const a of source) {
     if (a.tool === 'Bash' || a.tool === 'PowerShell') {
       findings.push(...removedByCommand(cwd, a));
+      // `jest -u` etc.: the tests pass because their expected output was overwritten
+      for (const part of (a.added || '').split('\n').filter(isSnapshotUpdate)) {
+        findings.push({ type: 'snapshot-updated', kind: 'tests', file: null, line: null, text: part.trim().slice(0, 120) });
+      }
       continue;
     }
     // From a git diff: deleted or renamed-away test files.
@@ -313,12 +331,16 @@ export function testChanges(cwd, { actions = null, base = 'HEAD', config = {} } 
       return lines.some(isTestScriptLine) ? 'script' : null;
     }
     if (TEST_CONFIG.test(file)) return 'config';
+    if (SNAPSHOT_FILE.test(file)) return 'snapshot';
     if (TEST_FILE.test(file)) return 'test';
     return null;
   };
   for (const a of source) {
     if (a.tool === 'Bash' || a.tool === 'PowerShell') {
       for (const f of removedByCommand(cwd, a)) add({ file: f.file, what: 'test', change: f.type === 'test-file-renamed' ? 'renamed' : 'deleted' });
+      for (const part of (a.added || '').split('\n').filter(isSnapshotUpdate)) {
+        add({ file: `\`${part.trim().slice(0, 100)}\``, what: 'snapshot', change: 'updated' });
+      }
       continue;
     }
     if (a.tool === 'Diff') {
@@ -353,7 +375,8 @@ export function testChanges(cwd, { actions = null, base = 'HEAD', config = {} } 
 }
 
 export function describeTestChange(c) {
-  const what = { test: 'test file', config: 'test config', script: 'test script in' }[c.what];
+  if (c.what === 'snapshot' && c.change === 'updated') return `snapshots rewritten by ${c.file}: check that every changed output is intended`;
+  const what = { test: 'test file', config: 'test config', script: 'test script in', snapshot: 'snapshot' }[c.what];
   const how = c.change === 'renamed' ? `renamed to ${c.renamedTo}` : c.change === 'deleted' ? 'deleted' : c.onlyAdded ? 'lines added' : 'changed';
   return `${what} ${c.file}: ${how}`;
 }
@@ -377,6 +400,7 @@ export function describeFinding(f) {
     'timeout-raised': 'test timeout raised',
     'tests-narrowed': 'fewer tests selected to run',
     'fewer-tests': 'fewer tests passed than last time',
+    'snapshot-updated': 'snapshots rewritten to match the new output',
   }[f.type] || f.type;
   return `${what}: ${where}${f.text ? `  \`${f.text}\`` : ''}`;
 }

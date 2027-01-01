@@ -24,6 +24,7 @@ test('colored report uses the website colors; plain report has no codes', () => 
 test('hook messages for Claude Code never contain color codes', () => {
   const dir = mkdtempSync(join(tmpdir(), 'recy-color-'));
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(1)"' } }));
+  writeFileSync(join(dir, '.receipts.json'), JSON.stringify({ waitForOtherRunsSeconds: 0 })); // test files run in parallel
   const tr = join(dir, 't.jsonl');
   writeFileSync(tr, [JSON.stringify({ type: 'user', message: { content: 'go' } }), JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'All tests pass.' }] } })].join('\n'));
   const input = JSON.stringify({ hook_event_name: 'Stop', transcript_path: tr, cwd: dir, stop_hook_active: true });

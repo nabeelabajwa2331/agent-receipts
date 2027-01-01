@@ -127,7 +127,11 @@ export function formatAgentFeedback(results, repeats = []) {
   for (const r of failed) lines.push(`- You said "${r.claim.quote}", but: ${r.detail}`);
   for (const r of results.filter((x) => x.status === 'suspicious' && !x.noClaim)) {
     lines.push(`- You said "${r.claim.quote}". It passes, but it looks like the check was weakened instead of the code fixed: ${r.detail}`);
-    lines.push('  Restore the skipped/removed tests or the original script, or tell the user plainly why you changed it.');
+    if (r.tamper?.some((t) => t.type === 'snapshot-updated')) {
+      lines.push("  Updating snapshots makes them match whatever the code now outputs. Look at the snapshot diff: if a change isn't intended, fix the code instead. Tell the user which outputs changed and why.");
+    } else {
+      lines.push('  Restore the skipped/removed tests or the original script, or tell the user plainly why you changed it.');
+    }
   }
   for (const r of repeats) lines.push(`- Repeated mistake: ${repeatLine(r)} Undo that and follow the instruction.`);
   lines.push('Fix these issues, then re-run the relevant commands and show their output before saying the work is done.');

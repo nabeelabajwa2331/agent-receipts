@@ -54,7 +54,7 @@ Restart Claude Code once. Later upgrades (`npx @agentreceipts/recy@<version> ini
 | "lint is clean" | your lint script, `go vet`, `make lint` |
 | "no type errors" | your typecheck script or `tsc --noEmit` |
 | "I updated `src/api.js`" | the file exists and really changed (git, or on disk for ignored files) |
-| *(any passing check)* | the agent's edits: new `.skip`/`.only`, deleted or renamed test files, `\|\| true` in scripts, lowered coverage thresholds, raised timeouts, fewer tests selected |
+| *(any passing check)* | the agent's edits: new `.skip`/`.only`, deleted or renamed test files, `\|\| true` in scripts, lowered coverage thresholds, raised timeouts, fewer tests selected, snapshots rewritten (`jest -u`) |
 
 It reads claims carefully. "Tests **should** pass", questions, instructions, quoted text and work someone else did are ignored. "**Client** tests pass" checks only `client/`. "**All** tests pass" checks every part of a monorepo.
 
@@ -140,7 +140,9 @@ Pin `@main` to a release tag or commit once you rely on it. The PR description i
 
 ### Test changes need a person's review
 
-Running the checks in CI, apart from the agent's session, means the agent can't decide whether its own work passed. One gap remains: an agent can make tests pass by *changing the tests*. Recy catches the known tricks (`.skip`, deleted tests, `|| true`…), but not a rewritten assertion like `toBe(125)` → `toBe(120)`. So Recy also lists **every change to existing tests or test setup** in the PR: changed, deleted or renamed test files, test configs (`vitest.config.*`, `jest.config.*`, `pytest.ini`…) and the `test` script. New test files aren't listed, because adding tests is good.
+Running the checks in CI, apart from the agent's session, means the agent can't decide whether its own work passed. One gap remains: an agent can make tests pass by *changing the tests*. Recy catches the known tricks (`.skip`, deleted tests, `|| true`…), but not a rewritten assertion like `toBe(125)` → `toBe(120)`. So Recy also lists **every change to existing tests or test setup** in the PR: changed, deleted or renamed test files, test configs (`vitest.config.*`, `jest.config.*`, `pytest.ini`…), the `test` script, and **snapshots** (`__snapshots__/*.snap`, `.ambr`, `.golden`). New test files aren't listed, because adding tests is good.
+
+Snapshots get extra care, because one update command can quietly accept many behaviour changes at once. If the agent runs `jest -u`, `vitest -u`, `pytest --snapshot-update`, `cargo insta accept` or the like and then says the tests pass, the claim is 🕵️ **suspicious**. It's sent back once to check the snapshot diff and explain which outputs changed.
 
 - `review-test-changes: warn` (the default) lists them under 👀 **Needs review** in the job summary.
 - `review-test-changes: fail` fails the job, so the PR can't merge until someone has looked.
@@ -152,6 +154,7 @@ To make GitHub itself require that review, whoever wrote the PR, add a `CODEOWNE
 /test/               @your-team
 /tests/              @your-team
 *.test.*             @your-team
+__snapshots__/       @your-team
 vitest.config.*      @your-team
 jest.config.*        @your-team
 ```

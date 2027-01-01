@@ -55,7 +55,7 @@ Exporting is local: Recy never uploads anything. You decide where the file goes.
 | `status` | `pass`: the check ran and passed. `fail`: the claim is false. `unverified`: Recy couldn't check it. `suspicious`: the check passed, but tests were skipped, deleted or weakened. `admitted`: the agent itself reported failures ("42 passed, 2 failed"), so it claimed no success: honest, but the work isn't done. |
 | `source` | `hook`: the Claude Code Stop hook. `check`: `recy check` or the MCP server's `verify_claims`. `ci`: `recy check --base` (the GitHub Action). |
 | `agent` | Which agent made the claim. The hook is always `claude-code`. The MCP server uses the name the app sends when it connects. Anything else is `unknown`. |
-| `tamper` | Where the check was weakened: `type` (`skip-added`, `only-added`, `test-file-deleted`, `test-file-renamed`, `weakened-check`, `threshold-lowered`, `timeout-raised`, `tests-narrowed`, `fewer-tests`; new types may be added), `file` (project-relative) and `line` (or `null`). |
+| `tamper` | Where the check was weakened: `type` (`skip-added`, `only-added`, `test-file-deleted`, `test-file-renamed`, `weakened-check`, `threshold-lowered`, `timeout-raised`, `tests-narrowed`, `fewer-tests`, `snapshot-updated`; new types may be added), `file` (project-relative) and `line` (or `null`). |
 | `repeats` | Saved corrections the agent broke again: how often, and when it last happened. |
 | `corrections` | The saved corrections themselves (`forbid`: the term Recy flags; `prefer`: what to use instead). |
 | `stats` | Totals over `decisions`, plus repeated mistakes. |

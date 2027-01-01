@@ -117,3 +117,54 @@ test('describeTestChange and the Action input', () => {
   assert.match(yml, /RECY_REVIEW: \$\{\{ inputs\.review-test-changes \}\}/);
   assert.match(yml, /--review-test-changes "\$RECY_REVIEW"/);
 });
+
+test('snapshot updates: the commands that rewrite snapshots are recognised, similar ones are not', async () => {
+  const { isSnapshotUpdate } = await import('../src/tamper.js');
+  for (const c of ['npx jest -u', 'npm test -- -u', 'pnpm test -- --update', 'npx vitest run -u', 'jest --updateSnapshot', 'npx playwright test --update-snapshots',
+    'pytest --snapshot-update', 'cargo insta accept', 'cargo insta test --accept', 'UPDATE_SNAPSHOTS=1 npm test', 'go test ./... -update']) {
+    assert.equal(isSnapshotUpdate(c), true, c);
+  }
+  for (const c of ['npx jest', 'npm test', 'vitest --ui', 'git push -u origin main', 'npm update', 'pip install -U pytest', 'cargo insta --help']) {
+    assert.equal(isSnapshotUpdate(c), false, c);
+  }
+});
+
+test('an agent that updates snapshots and says "tests pass" is sent back; the user sees it listed', () => {
+  const { dir } = repo({
+    'package.json': { scripts: { test: PASS } },
+    'test/__snapshots__/cart.test.js.snap': 'exports[`total 1`] = `125`;\n',
+    '.receipts.json': { waitForOtherRunsSeconds: 0 }, // test files run in parallel
+  });
+  mkdirSync(join(dir, '.receipts'));
+  writeFileSync(join(dir, 'test/__snapshots__/cart.test.js.snap'), 'exports[`total 1`] = `120`;\n'); // what `jest -u` wrote
+  const lines = [
+    { type: 'user', message: { content: 'fix the failing test' } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npx jest -u' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: '1 snapshot updated' }] } },
+    { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'npm test' } }] } },
+    { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't2', content: 'Tests: 1 passed' }] } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'Fixed it. All tests pass.' }] } },
+  ];
+  const t = join(dir, '..', `${Date.now()}-snap.jsonl`);
+  writeFileSync(t, lines.map((l) => JSON.stringify(l)).join('\n'));
+  const out = JSON.parse(spawnSync(process.execPath, [BIN, 'hook'], { input: JSON.stringify({ hook_event_name: 'Stop', cwd: dir, transcript_path: t }), encoding: 'utf8' }).stdout);
+  assert.equal(out.decision, 'block');
+  assert.match(out.reason, /snapshots rewritten to match the new output/);
+  assert.match(out.reason, /Look at the snapshot diff: if a change isn't intended, fix the code instead/);
+  assert.match(out.systemMessage, /snapshots rewritten by `npx jest -u`/);
+  rmSync(t, { force: true });
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('in a PR, changed snapshot files are listed for review (not suspicious: updates are often right); new ones are not', () => {
+  const { dir, git } = repo({ 'package.json': { scripts: { test: PASS } }, 'src/__snapshots__/Button.test.tsx.snap': 'exports[`Button 1`] = `<button>Pay</button>`;\n', 'tests/golden/report.golden': 'total: 125\n' });
+  git('git checkout -q -b pr');
+  writeFileSync(join(dir, 'src/__snapshots__/Button.test.tsx.snap'), 'exports[`Button 1`] = `<button disabled>Pay</button>`;\n');
+  writeFileSync(join(dir, 'tests/golden/report.golden'), 'total: 120\n');
+  writeFileSync(join(dir, 'src/__snapshots__/New.test.tsx.snap'), 'exports[`New 1`] = `x`;\n');
+  commit(git, 'update snapshots');
+  const out = JSON.parse(run(dir, 'All tests pass.', '--format', 'json', '--base', 'main').stdout);
+  assert.equal(out.results[0].status, 'pass');
+  assert.deepEqual(out.testChanges.map((c) => `${c.file}:${c.what}`).sort(), ['src/__snapshots__/Button.test.tsx.snap:snapshot', 'tests/golden/report.golden:snapshot']);
+  rmSync(dir, { recursive: true, force: true });
+});

@@ -139,7 +139,8 @@ test('tamper: without a transcript, the git diff is used (with line numbers)', (
 });
 
 test('tamper: a passing "tests pass" claim with tampering becomes suspicious, and blocks the agent', () => {
-  const dir = project({ 'package.json': pkg(PASS), 'test/pay.test.js': "it('charges', f)\n" });
+  // hook mode waits for other test runs; test files run in parallel, so don't wait here
+  const dir = project({ 'package.json': pkg(PASS), 'test/pay.test.js': "it('charges', f)\n", '.receipts.json': { waitForOtherRunsSeconds: 0 } });
   gitInit(dir);
   writeFileSync(join(dir, 'test/pay.test.js'), "it.skip('charges', f)\n");
   const actions = [edit('test/pay.test.js', "it('charges'", "it.skip('charges'")];
@@ -163,7 +164,7 @@ test('tamper: fewer passing tests than Recy\'s last run of the same command', ()
   const dir = project({ 'package.json': pkg('node -e "console.log(\'ℹ pass 5\')"'), '.gitignore': '.receipts/\n' });
   gitInit(dir);
   mkdirSync(join(dir, '.receipts'));
-  const check = () => verifyClaims(extractClaims('All tests pass.'), { cwd: dir, config: {}, hookMode: true, actions: [] })[0];
+  const check = () => verifyClaims(extractClaims('All tests pass.'), { cwd: dir, config: { waitForOtherRunsSeconds: 0 }, hookMode: true, actions: [] })[0];
   assert.equal(check().status, 'pass');
   writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg('node -e "console.log(\'ℹ pass 3\')"')));
   const r = check();
