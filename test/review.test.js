@@ -208,3 +208,53 @@ test('review notes reach the PR summary, summed over the whole file', () => {
   assert.match(md, /test file test\/pay\.test\.js: changed; 1 fewer assertion \(2 → 1\); weaker check: `expect\(await charge\(125\)\)\.toEqual\(\{ ok: true, total: 125 \}\) → expect\(await charge\(125\)\)\.toBeTruthy\(\)`; mock added \(real code may no longer run\): `vi\.mock\('\.\.\/src\/pay\.js'\)`/);
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('tests that check nothing: new or changed test blocks with no assertion', async () => {
+  const { reviewNotes } = await import('../src/tamper.js');
+  const types = (added, removed = '', current = null) => reviewNotes(added, removed, current).notes.map((n) => `${n.type}:${n.text}`);
+  assert.deepEqual(types("it('charges the card', async () => {\n  await charge(125)\n})"), ['no-assertions:charges the card']);
+  assert.deepEqual(types("def test_charge():\n    charge(125)\n"), ['no-assertions:test_charge']);
+  assert.deepEqual(types('func TestCharge(t *testing.T) {\n\tcharge(125)\n}'), ['no-assertions:TestCharge']);
+  // real checks, in their many forms
+  for (const body of ['expect(x).toBe(1)', 'assert.equal(x, 1)', 'await expect(page).toHaveTitle(/Shop/)', 'expect(tree).toMatchSnapshot()', 'x.should.equal(1)']) {
+    assert.deepEqual(types(`it('a', () => {\n  ${body}\n})`), [], body);
+  }
+  assert.deepEqual(types('def test_a():\n    assert total == 125\n'), []);
+  assert.deepEqual(types('def test_a():\n    with pytest.raises(ValueError):\n        charge(-1)\n'), []);
+  assert.deepEqual(types('func TestA(t *testing.T) {\n\tif got != 125 {\n\t\tt.Errorf("got %d", got)\n\t}\n}'), []);
+  // an edit holding only the first line of a block: judged by the whole block in the current file
+  const file = "it('charges', async () => {\n  const r = await charge(125)\n  expect(r.total).toBe(125)\n})\n";
+  assert.deepEqual(types("it('charges', async () => {", "it('charge', async () => {", file), []);
+  // a block that was already there (a rewrite of the whole file) isn't blamed
+  const old = "it('legacy', () => {\n  run()\n})";
+  assert.deepEqual(types(old + "\nit('new', () => {\n  expect(1).toBe(1)\n})", old), []);
+});
+
+test('errors swallowed and assertions that only run sometimes', async () => {
+  const { reviewNotes } = await import('../src/tamper.js');
+  const types = (added, removed = '') => reviewNotes(added, removed).notes.map((n) => n.type);
+  assert.deepEqual(types("it('a', () => {\n  try { charge() } catch (e) {}\n  expect(1).toBe(1)\n})"), ['error-swallowed']);
+  assert.deepEqual(types("it('a', async () => {\n  await charge().catch(() => {})\n  expect(1).toBe(1)\n})"), ['error-swallowed']);
+  assert.deepEqual(types("it('a', () => {\n  try { charge() } catch (e) { console.log(e) }\n  expect(1).toBe(1)\n})"), ['error-swallowed']);
+  assert.deepEqual(types('def test_a():\n    try:\n        charge()\n    except Exception:\n        pass\n    assert True\n'), ['error-swallowed']);
+  assert.deepEqual(types("it('a', () => {\n  const r = charge()\n  if (r) {\n    expect(r.total).toBe(125)\n  }\n})"), ['conditional-assertion']);
+  // handled properly: rethrown, or checked
+  assert.deepEqual(types("it('a', () => {\n  try { charge() } catch (e) { expect(e.message).toMatch(/card/) }\n})"), []);
+  assert.deepEqual(types("it('a', () => {\n  try { charge() } catch (e) { throw new Error('wrapped: ' + e.message) }\n  expect(1).toBe(1)\n})"), []);
+  // a swallowed error that was already there isn't new
+  assert.deepEqual(types('x.catch(() => {})\nexpect(1).toBe(1)', 'x.catch(() => {})'), []);
+});
+
+test('a new test file is listed only when its tests cannot fail', () => {
+  const { dir, git } = repo({ 'package.json': { scripts: { test: PASS } }, 'src/pay.js': 'export const charge = (n) => n\n' });
+  git('git checkout -q -b pr');
+  mkdirSync(join(dir, 'test'));
+  writeFileSync(join(dir, 'test/good.test.js'), "it('charges', () => {\n  expect(charge(125)).toBe(125)\n})\n");
+  writeFileSync(join(dir, 'test/empty.test.js'), "it('charges', async () => {\n  await charge(125)\n})\n");
+  commit(git, 'add tests');
+  const out = JSON.parse(run(dir, 'Added tests. All tests pass.', '--format', 'json', '--base', 'main').stdout);
+  assert.deepEqual(out.testChanges, [{ file: 'test/empty.test.js', what: 'test', change: 'added', notes: [{ type: 'no-assertions', text: 'charges' }] }]);
+  const md = run(dir, 'All tests pass.', '--format', 'markdown', '--base', 'main').stdout;
+  assert.match(md, /test file test\/empty\.test\.js: new; test "charges" has no assertion, so it can't fail/);
+  rmSync(dir, { recursive: true, force: true });
+});

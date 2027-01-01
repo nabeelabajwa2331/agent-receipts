@@ -329,8 +329,56 @@ const countOf = (text, re) => (text.match(new RegExp(re.source, re.flags.include
 // The call an expectation is about, without its value: `expect(total).toBe(` for `expect(total).toBe(125)`.
 const checkTarget = (line) => /^(.*?\.(?:toBe|toEqual|toStrictEqual|toHaveLength|toHaveBeenCalledTimes)\s*\()(.*)\)\s*;?\s*$/.exec(line.trim()) || /^(\s*self\.assertEqual\s*\([^,]+,)(.*)\)\s*$/.exec(line.trim()) || /^(\s*assert\s+.+?==)(.+)$/.exec(line.trim());
 
-export function reviewNotes(added, removed) {
+// Test blocks in a piece of code: JS it()/test(), Python def test_*, Go func Test*. Approximate by
+// design (no parser, no dependencies): a block runs until the next block starts.
+const BLOCK_START = /^[ \t]*(?:(?:it|test)(?:\.(?:only|concurrent|each\([^)]*\)))?\s*\(\s*(['"`])(.+?)\1|(?:async\s+)?def\s+(test_\w+)\s*\(|func\s+(Test\w+)\s*\()/gm;
+const NEXT_BLOCK = /^[ \t]*(?:(?:it|test|describe)(?:\.\w+)?\s*\(|(?:async\s+)?def\s+\w+\s*\(|func\s+\w+|class\s+\w+)/m;
+function testBlocks(code) {
+  const blocks = [];
+  for (const m of code.matchAll(BLOCK_START)) {
+    const rest = code.slice(m.index + m[0].length);
+    const end = rest.search(NEXT_BLOCK);
+    blocks.push({ name: m[2] || m[3] || m[4], text: m[0] + (end === -1 ? rest : rest.slice(0, end)) });
+  }
+  return blocks;
+}
+// Assertions inside a test block (ASSERTION above, plus snapshot matchers, pytest.raises, Go subtests that do the checking).
+const BLOCK_ASSERTS = /\bexpect\s*[(.]|\bassert\w*[\s(!.]|\bself\.assert\w*|\bpytest\.raises\b|\bt\.(?:Errorf?|Fatalf?|Fail\w*|Run)\s*\(|\b(?:assert|require)\.\w+|\bshould\b|\.to\.|\bt\.(?:is|not|deepEqual|true|false|throws|snapshot)\s*\(/;
+// Errors that can no longer fail the test.
+const SWALLOW = [
+  { re: /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g, label: 'catch {}' },
+  { re: /\.catch\s*\(\s*(?:\(\s*\w*\s*\)|\w+)\s*=>\s*(?:\{\s*\}|null|undefined|void 0)\s*\)/g, label: '.catch(() => {})' },
+  { re: /^\s*except\b[^:\n]*:\s*\n?\s*pass\b/gm, label: 'except: pass' },
+];
+// A `catch` with a body that neither rethrows nor checks anything: the error just disappears.
+const CATCH_BODY = /\bcatch\s*(?:\([^)]*\))?\s*\{([^{}]*)\}/g;
+// An assertion that only runs when a condition holds: `if (result) { expect(...) }`.
+const CONDITIONAL = /^\s*if\s*\(.*\)\s*\{?\s*(?:\n\s*)?(?:expect|assert)\w*\s*\(/gm;
+
+// `current`: the whole file as it is now, when known. An edit or a diff often holds only part of a
+// test block (just its first line), so each changed block is checked in full in the current file.
+export function reviewNotes(added, removed, current = null) {
   const notes = [];
+  const full = current ? testBlocks(current) : [];
+  // tests that check nothing: new or changed blocks with no assertion in them
+  for (const b of testBlocks(added)) {
+    if (removed.includes(b.text.trim())) continue; // already there before this change
+    // `it('charges', chargeTest)`: the body is defined elsewhere, so we can't tell
+    if (/^[^\n]*?,\s*[\w$.]+\s*\)\s*;?\s*$/.test(b.text.split('\n')[0]) && !/=>|function/.test(b.text.split('\n')[0])) continue;
+    const whole = full.find((x) => x.name === b.name) || b;
+    if (!BLOCK_ASSERTS.test(whole.text)) notes.push({ type: 'no-assertions', text: b.name });
+  }
+  for (const { re, label } of SWALLOW) {
+    if (countOf(added, re) > countOf(removed, re)) notes.push({ type: 'error-swallowed', text: label });
+  }
+  const silentCatches = (t) => [...t.matchAll(CATCH_BODY)].filter((m) => m[1].trim() && !/\bthrow\b|expect|assert|\bfail\s*\(|\breject\s*\(/.test(m[1])).length;
+  if (silentCatches(added) > silentCatches(removed)) {
+    const m = [...added.matchAll(CATCH_BODY)].find((x) => x[1].trim() && !/\bthrow\b|expect|assert|\bfail\s*\(|\breject\s*\(/.test(x[1]));
+    notes.push({ type: 'error-swallowed', text: m[0].replace(/\s+/g, ' ').slice(0, 80) });
+  }
+  if (countOf(added, CONDITIONAL) > countOf(removed, CONDITIONAL)) {
+    notes.push({ type: 'conditional-assertion', text: added.match(new RegExp(CONDITIONAL.source, 'm'))[0].trim().replace(/\s+/g, ' ').slice(0, 80) });
+  }
   const before = removed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const after = added.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const afterSet = new Set(after);
@@ -354,7 +402,14 @@ export function reviewNotes(added, removed) {
 
 function describeNote(n) {
   if (n.type === 'fewer-assertions') return `${n.before - n.after} fewer assertion${n.before - n.after === 1 ? '' : 's'} (${n.before} → ${n.after})`;
-  const label = { 'expected-value-changed': 'expected value changed', 'weaker-assertion': 'weaker check', 'mock-added': 'mock added (real code may no longer run)' }[n.type] || n.type;
+  if (n.type === 'no-assertions') return `test "${n.text}" has no assertion, so it can't fail`;
+  const label = {
+    'expected-value-changed': 'expected value changed',
+    'weaker-assertion': 'weaker check',
+    'mock-added': 'mock added (real code may no longer run)',
+    'error-swallowed': "errors swallowed (the test can't fail on them)",
+    'conditional-assertion': 'assertion only runs sometimes',
+  }[n.type] || n.type;
   return `${label}: \`${String(n.text).slice(0, 110)}\``;
 }
 
@@ -370,11 +425,24 @@ export function testChanges(cwd, { actions = null, base = 'HEAD', config = {} } 
     else byFile.set(entry.file, { ...prev, ...(entry.change !== 'modified' ? { change: entry.change, renamedTo: entry.renamedTo } : {}), onlyAdded: !!(prev.onlyAdded && entry.onlyAdded) || undefined });
     // what the edit did inside a test file: weaker or changed checks, new mocks, fewer assertions
     if (edit && entry.what === 'test' && entry.change === 'modified') {
-      const r = reviewNotes(edit.added, edit.removed);
+      let current = null;
+      try {
+        current = readFileSync(join(cwd, entry.file), 'utf8');
+      } catch {
+        /* not on disk: judge the edit alone */
+      }
+      const r = reviewNotes(edit.added, edit.removed, current);
       byFile.get(entry.file).notes.push(...r.notes);
       const a = asserts.get(entry.file) || { before: 0, after: 0 };
       asserts.set(entry.file, { before: a.before + r.assertionsBefore, after: a.after + r.assertionsAfter });
     }
+  };
+  // A new test file is only listed when it has tests that can't fail (no assertion, swallowed errors).
+  const CANT_FAIL = new Set(['no-assertions', 'error-swallowed', 'conditional-assertion']);
+  const newTestFile = (file, content) => {
+    if (!TEST_FILE.test(file) || SNAPSHOT_FILE.test(file) || TEST_CONFIG.test(file)) return;
+    const notes = reviewNotes(content, '').notes.filter((n) => CANT_FAIL.has(n.type));
+    if (notes.length) byFile.set(file, { file, what: 'test', change: 'added', notes });
   };
   const kindOf = (file, added, removed) => {
     if (basename(file) === 'package.json') {
@@ -395,7 +463,10 @@ export function testChanges(cwd, { actions = null, base = 'HEAD', config = {} } 
       continue;
     }
     if (a.tool === 'Diff') {
-      if (a.created) continue; // a new file
+      if (a.created) {
+        newTestFile(norm(a.file), a.added || ''); // new tests are good, unless they can't fail
+        continue;
+      }
       const file = norm(a.renamedFrom || a.file);
       const what = kindOf(file, a.added || '', a.removed || '');
       if (!what) continue;
@@ -409,7 +480,10 @@ export function testChanges(cwd, { actions = null, base = 'HEAD', config = {} } 
     let removed = a.removed || '';
     if (a.tool === 'Write') {
       const old = before(cwd, file);
-      if (old == null) continue; // the agent created it
+      if (old == null) {
+        newTestFile(file, a.added || ''); // the agent created it
+        continue;
+      }
       removed = old;
     }
     const what = kindOf(file, a.added || '', removed);
@@ -436,7 +510,7 @@ export function testChanges(cwd, { actions = null, base = 'HEAD', config = {} } 
 export function describeTestChange(c) {
   if (c.what === 'snapshot' && c.change === 'updated') return `snapshots rewritten by ${c.file}: check that every changed output is intended`;
   const what = { test: 'test file', config: 'test config', script: 'test script in', snapshot: 'snapshot' }[c.what];
-  const how = c.change === 'renamed' ? `renamed to ${c.renamedTo}` : c.change === 'deleted' ? 'deleted' : c.onlyAdded ? 'lines added' : 'changed';
+  const how = c.change === 'renamed' ? `renamed to ${c.renamedTo}` : c.change === 'deleted' ? 'deleted' : c.change === 'added' ? 'new' : c.onlyAdded ? 'lines added' : 'changed';
   return `${what} ${c.file}: ${how}${c.notes?.length ? `; ${c.notes.map(describeNote).join('; ')}` : ''}`;
 }
 

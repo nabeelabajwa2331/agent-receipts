@@ -156,6 +156,10 @@ Each changed test file also says **what changed inside it**, so the reviewer kno
 - **Expected value changed:** the same check, a different answer (`toBe(125)` → `toBe(120)`).
 - **Mock added:** `jest.mock`, `vi.mock`, `.mockReturnValue(…)`, `sinon.stub`, `@patch`, `mocker.patch`… The test may no longer run the code it's named after. Plain `jest.fn()` callbacks don't count.
 
+- **Test that can't fail:** a new or changed `it()`/`test()`, `def test_…` or `func Test…` with no assertion in it. This applies to new test files too: they're listed only when they have such a test.
+- **Errors swallowed:** an empty `catch {}`, a `catch` that neither rethrows nor checks, `.catch(() => {})`, `except …: pass`.
+- **Assertion only runs sometimes:** `if (result) { expect(…) }`.
+
 These are notes for the reviewer, not accusations: a changed value or a new mock is often right.
 
 Snapshots get extra care, because one update command can quietly accept many behaviour changes at once. If the agent runs `jest -u`, `vitest -u`, `pytest --snapshot-update`, `cargo insta accept` or the like and then says the tests pass, the claim is 🕵️ **suspicious**. It's sent back once to check the snapshot diff and explain which outputs changed.
