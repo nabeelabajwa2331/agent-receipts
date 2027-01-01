@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2
+
+- **Test changes need a person's review.** Tamper detection catches known tricks, but not a rewritten assertion (`toBe(125)` → `toBe(120)`). Recy now lists every change to *existing* tests or test setup: changed, deleted or renamed test files, test configs and the `test` script. New test files aren't listed.
+  - **GitHub Action:** `review-test-changes: warn` (default) lists them in the job summary, and `fail` fails the job until someone has reviewed them. `recy check` has the same option, `--review-test-changes off|warn|fail`, and `--format json` includes `testChanges`.
+  - **Claude Code:** you're shown the list when the agent edits existing tests. The agent isn't sent back for it: the decision is yours.
+  - The README shows how to make GitHub require that review with `CODEOWNERS`. Turn it off with `"reviewTestChanges": false` in `.receipts.json`.
+  - Suggested by a reader of the launch post.
+
 ## 0.3.1
 
 - **macOS fix:** `recy export` kept only a tampered file's name (`pay.test.js`) instead of its project path (`test/pay.test.js`) when the project's path goes through a link, as every path under `/var` or `/tmp` does on macOS. It now resolves real paths, also for files and folders that no longer exist. Claim text gets the same fix.

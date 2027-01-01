@@ -133,9 +133,30 @@ jobs:
       - uses: nabeelabajwa2331/agent-receipts@main
         with:
           fail-on: both # false | suspicious | both
+          review-test-changes: warn # off | warn | fail
 ```
 
 Pin `@main` to a release tag or commit once you rely on it. The PR description is passed to Recy as data, never run as a command.
+
+### Test changes need a person's review
+
+Running the checks in CI, apart from the agent's session, means the agent can't decide whether its own work passed. One gap remains: an agent can make tests pass by *changing the tests*. Recy catches the known tricks (`.skip`, deleted tests, `|| true`…), but not a rewritten assertion like `toBe(125)` → `toBe(120)`. So Recy also lists **every change to existing tests or test setup** in the PR: changed, deleted or renamed test files, test configs (`vitest.config.*`, `jest.config.*`, `pytest.ini`…) and the `test` script. New test files aren't listed, because adding tests is good.
+
+- `review-test-changes: warn` (the default) lists them under 👀 **Needs review** in the job summary.
+- `review-test-changes: fail` fails the job, so the PR can't merge until someone has looked.
+
+To make GitHub itself require that review, whoever wrote the PR, add a `CODEOWNERS` file and turn on **Settings → Branches → Require review from Code Owners** for `main`:
+
+```
+# .github/CODEOWNERS: changes to tests and test setup need one of these reviewers
+/test/               @your-team
+/tests/              @your-team
+*.test.*             @your-team
+vitest.config.*      @your-team
+jest.config.*        @your-team
+```
+
+In a Claude Code session, the same list is shown to you when the agent edits existing tests. The agent isn't sent back for it, because the decision is yours. Turn it off with `"reviewTestChanges": false` in `.receipts.json`.
 
 ## MCP: Cursor, Codex, Claude Desktop
 

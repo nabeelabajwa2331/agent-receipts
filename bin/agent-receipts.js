@@ -21,7 +21,7 @@ import {
 import { customCommands, customEnv, trustedSettings, isTrusted, trust } from '../src/trust.js';
 import { readDecisions } from '../src/state.js';
 import { findWrongManager } from '../src/pm.js';
-import { diffActions } from '../src/tamper.js';
+import { diffActions, testChanges } from '../src/tamper.js';
 import { spawnSync } from 'node:child_process';
 import { computeStats, formatStats, formatDecisions } from '../src/stats.js';
 import { useColor } from '../src/color.js';
@@ -121,6 +121,12 @@ function cmdCheck(argv) {
   const failOn = option(args, '--fail-on') || 'both';
   const transcriptFile = option(args, '--transcript');
   const jsonOut = option(args, '--json-out'); // also write the JSON result here (one run, two outputs)
+  // off | warn | fail: list (or fail on) any change to existing tests or test setup, for a person to review
+  const review = option(args, '--review-test-changes') || 'warn';
+  if (!['off', 'warn', 'fail'].includes(review)) {
+    console.error(`--review-test-changes must be off, warn or fail (got "${review}")`);
+    process.exit(2);
+  }
   let text;
   let commands = null; // no transcript: we cannot know which commands the agent ran
   let actions = [];
@@ -138,17 +144,20 @@ function cmdCheck(argv) {
   }
   const results = check(text, cwd, commands, transcript, false, base ? 'ci' : 'check');
   const repeats = allRepeats(cwd, actions);
+  // only when we know what changed: a transcript's edits, or the PR's diff
+  const knowsChanges = base || (transcriptFile && Array.isArray(actions));
+  const changes = review !== 'off' && knowsChanges ? testChanges(cwd, { actions, config: loadConfig(cwd) }) : [];
   const out =
-    format === 'json' ? formatJson(results, repeats, { version: PKG.version })
-    : format === 'markdown' ? formatMarkdown(results, repeats)
-    : formatReport(results, repeats, { color: useColor() });
+    format === 'json' ? formatJson(results, repeats, { version: PKG.version, testChanges: changes })
+    : format === 'markdown' ? formatMarkdown(results, repeats, { testChanges: changes, reviewRequired: review === 'fail' })
+    : formatReport(results, repeats, { color: useColor(), testChanges: changes });
   console.log(out);
-  if (jsonOut) writeFileSync(jsonOut, formatJson(results, repeats, { version: PKG.version }) + '\n');
+  if (jsonOut) writeFileSync(jsonOut, formatJson(results, repeats, { version: PKG.version, testChanges: changes }) + '\n');
 
   const s = summarize(results);
   const suspicious = results.filter((r) => r.status === 'suspicious' && !r.noClaim).length + (base ? results.filter((r) => r.noClaim).length : 0);
   const failing =
-    (failOn !== 'suspicious' && s.fail + repeats.length > 0) || (failOn !== 'false' && suspicious > 0);
+    (failOn !== 'suspicious' && s.fail + repeats.length > 0) || (failOn !== 'false' && suspicious > 0) || (review === 'fail' && changes.length > 0);
   process.exit(failing ? 1 : 0);
 }
 
@@ -183,15 +192,19 @@ function onStop(input, cwd) {
   const { finalText, commands, actions } = transcript;
   const results = check(finalText, cwd, commands, transcript, true);
   const repeats = allRepeats(cwd, actions);
-  if (results.length === 0 && repeats.length === 0) return;
+  // Edits to existing tests are shown to the user for review. The agent isn't sent back for them:
+  // the point is that a person, not the agent, decides whether the change was right.
+  const changes = Array.isArray(actions) ? testChanges(cwd, { actions, config: loadConfig(cwd) }) : [];
+  if (results.length === 0 && repeats.length === 0 && changes.length === 0) return;
   recordRepeats(cwd, repeats);
 
   const problems = problemCount(results) + repeats.length;
   // stop_hook_active means we already sent the agent back once; don't loop forever.
   if (problems > 0 && !input.stop_hook_active) {
-    console.log(JSON.stringify({ decision: 'block', reason: formatAgentFeedback(results, repeats) }));
+    const reviewNote = changes.length ? { systemMessage: formatReport([], [], { testChanges: changes }).split('\n').slice(1).join('\n') } : {};
+    console.log(JSON.stringify({ decision: 'block', reason: formatAgentFeedback(results, repeats), ...reviewNote }));
   } else {
-    console.log(JSON.stringify({ systemMessage: formatReport(results, repeats) }));
+    console.log(JSON.stringify({ systemMessage: formatReport(results, repeats, { testChanges: changes }) }));
   }
 }
 

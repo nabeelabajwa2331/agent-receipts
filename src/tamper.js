@@ -132,6 +132,7 @@ export function diffActions(cwd, base = 'HEAD') {
       actions.push(cur);
     } else if (!cur) continue;
     else if (l.startsWith('deleted file mode')) cur.deleted = true;
+    else if (l.startsWith('new file mode')) cur.created = true;
     else if (l.startsWith('rename from ')) cur.renamedFrom = l.slice(12);
     else if (l.startsWith('rename to ')) cur.renamedTo = l.slice(10);
     else if (l.startsWith('--- a/') && !cur.file) cur.file = l.slice(6);
@@ -287,6 +288,74 @@ export function detectTampering(cwd, { actions = null, base = 'HEAD', config = {
     seen.add(k);
     return true;
   });
+}
+
+// Every change to EXISTING tests or test setup, for a human to review. Tampering detection above
+// only catches known tricks (.skip, || true...); a rewritten assertion (toBe(125) -> toBe(120))
+// gets past it. So any edit to a test file, a test config or the test script is listed, and the
+// GitHub Action can require a review. New test files aren't listed: adding tests is good.
+// Each entry: { file, what: 'test'|'config'|'script', change: 'modified'|'deleted'|'renamed', onlyAdded?, renamedTo? }
+const isTestScriptLine = (l) => kindOfScript(l) === 'tests';
+
+export function testChanges(cwd, { actions = null, base = 'HEAD', config = {} } = {}) {
+  if (config.reviewTestChanges === false) return [];
+  const source = actions ? actions : diffActions(cwd, base);
+  const byFile = new Map();
+  const add = (entry) => {
+    const prev = byFile.get(entry.file);
+    // a later delete/rename outranks a modification of the same file; onlyAdded holds only if every edit only added
+    if (!prev) byFile.set(entry.file, entry);
+    else byFile.set(entry.file, { ...prev, ...(entry.change !== 'modified' ? { change: entry.change, renamedTo: entry.renamedTo } : {}), onlyAdded: !!(prev.onlyAdded && entry.onlyAdded) || undefined });
+  };
+  const kindOf = (file, added, removed) => {
+    if (basename(file) === 'package.json') {
+      const lines = `${added}\n${removed}`.split(/\r?\n/);
+      return lines.some(isTestScriptLine) ? 'script' : null;
+    }
+    if (TEST_CONFIG.test(file)) return 'config';
+    if (TEST_FILE.test(file)) return 'test';
+    return null;
+  };
+  for (const a of source) {
+    if (a.tool === 'Bash' || a.tool === 'PowerShell') {
+      for (const f of removedByCommand(cwd, a)) add({ file: f.file, what: 'test', change: f.type === 'test-file-renamed' ? 'renamed' : 'deleted' });
+      continue;
+    }
+    if (a.tool === 'Diff') {
+      if (a.created) continue; // a new file
+      const file = norm(a.renamedFrom || a.file);
+      const what = kindOf(file, a.added || '', a.removed || '');
+      if (!what) continue;
+      if (a.deleted) add({ file, what, change: 'deleted' });
+      else if (a.renamedFrom && norm(a.renamedFrom) !== norm(a.renamedTo || '')) add({ file, what, change: 'renamed', renamedTo: norm(a.renamedTo || '') });
+      else add({ file, what, change: 'modified', ...(a.removed ? {} : { onlyAdded: true }) });
+      continue;
+    }
+    if (!a.file) continue;
+    const file = projectPath(cwd, a.file);
+    let removed = a.removed || '';
+    if (a.tool === 'Write') {
+      const old = before(cwd, file);
+      if (old == null) continue; // the agent created it
+      removed = old;
+    }
+    const what = kindOf(file, a.added || '', removed);
+    if (!what) continue;
+    // package.json: only the test script counts, and only if that line really changed
+    if (what === 'script') {
+      const oldLines = new Set(removed.split(/\r?\n/).filter(isTestScriptLine).map((l) => l.trim()));
+      const newLines = (a.added || '').split(/\r?\n/).filter(isTestScriptLine).map((l) => l.trim());
+      if (newLines.every((l) => oldLines.has(l)) && oldLines.size <= newLines.length) continue;
+    }
+    add({ file, what, change: 'modified', ...(removed.trim() ? {} : { onlyAdded: true }) });
+  }
+  return [...byFile.values()].map((e) => Object.fromEntries(Object.entries(e).filter(([, v]) => v !== undefined)));
+}
+
+export function describeTestChange(c) {
+  const what = { test: 'test file', config: 'test config', script: 'test script in' }[c.what];
+  const how = c.change === 'renamed' ? `renamed to ${c.renamedTo}` : c.change === 'deleted' ? 'deleted' : c.onlyAdded ? 'lines added' : 'changed';
+  return `${what} ${c.file}: ${how}`;
 }
 
 // "Tests  55 passed (55)", "ℹ pass 55", "55 passing", "Tests: 55 passed", "== 55 passed in 2s =="

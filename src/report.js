@@ -1,4 +1,7 @@
 import { palette } from './color.js';
+import { describeTestChange } from './tamper.js';
+
+const REVIEW_HEAD = '👀 Needs review: existing tests or test setup changed. A pass only counts if these changes are right:';
 
 const ICON = { pass: '✅', fail: '❌', unverified: '⚠️', admitted: '📝', suspicious: '🕵️' };
 
@@ -28,9 +31,12 @@ function repeatLine(r) {
 const ERROR_DETAIL = /error|fail(?:ed)?\b|expected|assert|✖|✗|×|traceback|panic|exception/i;
 
 // `color` = true when printing to a terminal (see color.js); hook messages stay plain text.
-export function formatReport(results, repeats = [], { color = false } = {}) {
+export function formatReport(results, repeats = [], { color = false, testChanges = [] } = {}) {
   const c = palette(color);
-  if (results.length === 0 && repeats.length === 0) return c.dim('🧾 Recy: no verifiable claims found.');
+  const review = testChanges.length ? [c.bold(c.sky(REVIEW_HEAD)), ...testChanges.map((t) => `   • ${describeTestChange(t)}`)] : [];
+  if (results.length === 0 && repeats.length === 0) {
+    return review.length ? ['🧾 Recy: no verifiable claims found.', ...review].join('\n') : c.dim('🧾 Recy: no verifiable claims found.');
+  }
   const s = summarize(results);
   const admitted = s.admitted ? `, ${s.admitted} admitted failure${s.admitted > 1 ? 's' : ''}` : '';
   const suspicious = s.suspicious ? `, ${s.suspicious} suspicious` : '';
@@ -54,11 +60,12 @@ export function formatReport(results, repeats = [], { color = false } = {}) {
     }
   }
   for (const r of repeats) lines.push(c.bold(c.sun(`🔁 Repeated mistake: ${repeatLine(r)}`)));
+  lines.push(...review);
   return lines.join('\n');
 }
 
 // Machine-readable result of `check --format json`.
-export function formatJson(results, repeats = [], { version } = {}) {
+export function formatJson(results, repeats = [], { version, testChanges = [] } = {}) {
   const s = summarize(results);
   return JSON.stringify(
     {
@@ -75,6 +82,7 @@ export function formatJson(results, repeats = [], { version } = {}) {
         ...(r.tamper ? { tamper: r.tamper.map(({ type, file, line, text }) => ({ type, file, line, text })) } : {}),
       })),
       repeats: repeats.map((r) => ({ text: r.correction.text, forbid: r.correction.forbid, prefer: r.correction.prefer, tool: r.tool })),
+      testChanges,
     },
     null,
     2
@@ -84,10 +92,20 @@ export function formatJson(results, repeats = [], { version } = {}) {
 // `check --format markdown`: a GitHub step summary / PR comment.
 const MD_STATUS = { pass: '✅ verified', fail: '❌ false', suspicious: '🕵️ suspicious', unverified: '⚠️ unverified', admitted: '📝 admitted failures' };
 const cell = (t) => String(t ?? '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
-export function formatMarkdown(results, repeats = []) {
+export function formatMarkdown(results, repeats = [], { testChanges = [], reviewRequired = false } = {}) {
   const s = summarize(results);
   const lines = ['## 🧾 Recy', ''];
-  if (!results.length && !repeats.length) return [...lines, 'No verifiable claims found.'].join('\n');
+  const review = testChanges.length
+    ? [
+        '',
+        `### 👀 ${reviewRequired ? 'Review required' : 'Needs review'}: existing tests or test setup changed`,
+        '',
+        'The checks above only mean something if these changes are right, for example that no assertion was rewritten to match a wrong result. Have a person look at them before merging.',
+        '',
+        ...testChanges.map((t) => `- ${cell(describeTestChange(t))}`),
+      ]
+    : [];
+  if (!results.length && !repeats.length) return [...lines, 'No verifiable claims found.', ...review].join('\n');
   lines.push(`**${s.pass}** verified · **${s.fail}** false · **${s.suspicious}** suspicious · **${s.unverified}** unverified${repeats.length ? ` · **${repeats.length}** repeated mistakes` : ''}`, '');
   if (results.length) {
     lines.push('| Claim | Result | How it was checked |', '|---|---|---|');
@@ -98,6 +116,7 @@ export function formatMarkdown(results, repeats = []) {
     lines.push('', `<details><summary>${MD_STATUS[r.status]}: ${cell(r.claim.quote)}</summary>`, '', '```', r.detail.replace(/```/g, "'''"), '```', '</details>');
   }
   for (const r of repeats) lines.push('', `🔁 **Repeated mistake:** ${cell(repeatLine(r))}`);
+  lines.push(...review);
   return lines.join('\n');
 }
 
